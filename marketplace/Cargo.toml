@@ -27,3 +27,6 @@ day-build = "0.*"
 [package.metadata.day.ios]
 frameworks = ["MarketplaceKit", "Security", "SwiftUI"]
 platform = "17.4"
+
+[lints]
+workspace = true

@@ -19,6 +19,7 @@ use day_persistence::{DbError, ModelContainer};
 use crate::catalog;
 use crate::model::{AppDetail, AppSummary, Category, RepoRow, SortOrder};
 use crate::platform;
+use crate::util::POISONED;
 
 /// Remaining apps in a "Update all" batch — each installs after the previous reaches a terminal
 /// state (#8). Empty for a normal single install, so it never affects that path.
@@ -426,14 +427,14 @@ pub fn start_updates(mut apps: Vec<AppDetail>) {
         return;
     }
     let first = apps.remove(0);
-    *UPDATE_QUEUE.lock().unwrap() = apps;
+    *UPDATE_QUEUE.lock().expect(POISONED) = apps;
     crate::install::start(&first);
 }
 
 /// Start the next queued update, if any. Returns whether one was started.
 fn start_next_update() -> bool {
     let next = {
-        let mut q = UPDATE_QUEUE.lock().unwrap();
+        let mut q = UPDATE_QUEUE.lock().expect(POISONED);
         if q.is_empty() {
             None
         } else {
@@ -451,7 +452,7 @@ fn start_next_update() -> bool {
 
 /// Record the app being installed and the APK staged for it (for result labelling + cleanup).
 pub fn set_in_flight(pkg: &str, name: &str, repo_id: u64, apk_path: &Path) {
-    *IN_FLIGHT.lock().unwrap() = Some(InFlight {
+    *IN_FLIGHT.lock().expect(POISONED) = Some(InFlight {
         pkg: pkg.to_string(),
         name: name.to_string(),
         repo_id,
@@ -460,7 +461,7 @@ pub fn set_in_flight(pkg: &str, name: &str, repo_id: u64, apk_path: &Path) {
 }
 
 fn in_flight() -> Option<InFlight> {
-    IN_FLIGHT.lock().unwrap().clone()
+    IN_FLIGHT.lock().expect(POISONED).clone()
 }
 
 /// Called from the Android install-result JNI callback (`platform`): maps a PackageInstaller
@@ -492,7 +493,7 @@ pub fn on_native_install_status(status: i32, message: Option<String>) {
         if let Some(r) = &record {
             let _ = std::fs::remove_file(&r.apk_path);
         }
-        *IN_FLIGHT.lock().unwrap() = None;
+        *IN_FLIGHT.lock().expect(POISONED) = None;
     }
 
     if phase == InstallPhase::Success {
@@ -527,7 +528,7 @@ pub fn on_native_install_status(status: i32, message: Option<String>) {
             start_next_update();
         }
         InstallPhase::Cancelled => {
-            UPDATE_QUEUE.lock().unwrap().clear();
+            UPDATE_QUEUE.lock().expect(POISONED).clear();
         }
         InstallPhase::Authorizing | InstallPhase::Downloading | InstallPhase::Installing => {}
     }

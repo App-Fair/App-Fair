@@ -19,6 +19,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use day::async_image::{AsyncImage, async_image};
 use day::prelude::*;
 
+use crate::util::POISONED;
+
 /// A cached image's reactive bytes.
 type ImageSig = Signal<Option<Arc<Vec<u8>>>>;
 
@@ -32,7 +34,7 @@ static LAST_GOOD: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// Replace the per-repo mirror map used for image fallback (called after a sync updates the repos'
 /// mirror lists). `map` is `(repo_address, mirror_bases)`, mirror_bases primary-first.
 pub fn set_mirror_bases(map: Vec<(String, Vec<String>)>) {
-    *MIRROR_BASES.lock().unwrap() = map;
+    *MIRROR_BASES.lock().expect(POISONED) = map;
 }
 
 /// A `async_image` whose bytes follow a reactive URL. As a recycling list row rebinds to a new
@@ -100,12 +102,12 @@ fn worker() {
     let q = queue();
     loop {
         let job = {
-            let mut jobs = q.jobs.lock().unwrap();
+            let mut jobs = q.jobs.lock().expect(POISONED);
             loop {
                 if let Some(job) = jobs.pop_front() {
                     break job;
                 }
-                jobs = q.ready.wait(jobs).unwrap();
+                jobs = q.ready.wait(jobs).expect(POISONED);
             }
         };
         load(&job.url, job.setter);
@@ -122,7 +124,7 @@ pub fn image_signal(url: &str) -> ImageSig {
         let sig = Scope::detached().enter(|| Signal::new(None::<Arc<Vec<u8>>>));
         c.borrow_mut().insert(url.to_string(), sig);
         let q = queue();
-        q.jobs.lock().unwrap().push_back(Job {
+        q.jobs.lock().expect(POISONED).push_back(Job {
             url: url.to_string(),
             setter: sig.setter(),
         });
@@ -167,7 +169,7 @@ fn load(url: &str, setter: Setter<Option<Arc<Vec<u8>>>>) {
 /// mirror of the repo it belongs to, most-recently-successful base first. Returns the repo address
 /// too (for recording the good base). A URL outside every known repo yields just itself.
 fn candidates(url: &str) -> (Option<String>, Vec<(String, String)>) {
-    let map = MIRROR_BASES.lock().unwrap();
+    let map = MIRROR_BASES.lock().expect(POISONED);
     let Some((addr, mirrors)) = map.iter().find(|(a, _)| url.starts_with(a.as_str())) else {
         return (None, vec![(String::new(), url.to_string())]);
     };
@@ -178,7 +180,11 @@ fn candidates(url: &str) -> (Option<String>, Vec<(String, String)>) {
     if !bases.iter().any(|b| b == addr) {
         bases.insert(0, addr.clone());
     }
-    if let Some((_, good)) = LAST_GOOD.lock().unwrap().iter().find(|(a, _)| a == addr)
+    if let Some((_, good)) = LAST_GOOD
+        .lock()
+        .expect(POISONED)
+        .iter()
+        .find(|(a, _)| a == addr)
         && let Some(i) = bases.iter().position(|b| b == good)
     {
         let g = bases.remove(i);
@@ -197,7 +203,7 @@ fn candidates(url: &str) -> (Option<String>, Vec<(String, String)>) {
 
 /// Record the base URL that just served an image for `addr`, so the next icon tries it first.
 fn remember_good(addr: &str, base: &str) {
-    let mut lg = LAST_GOOD.lock().unwrap();
+    let mut lg = LAST_GOOD.lock().expect(POISONED);
     match lg.iter_mut().find(|(a, _)| a == addr) {
         Some(entry) => entry.1 = base.to_string(),
         None => lg.push((addr.to_string(), base.to_string())),

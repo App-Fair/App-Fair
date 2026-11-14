@@ -315,7 +315,9 @@ pub fn tidy_permission(name: &str) -> String {
             if boundary || words.is_empty() {
                 words.push(String::new());
             }
-            words.last_mut().unwrap().push(c);
+            if let Some(word) = words.last_mut() {
+                word.push(c);
+            }
         }
         let out = words
             .iter()

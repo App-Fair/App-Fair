@@ -1,11 +1,17 @@
 //! Small cross-platform helpers.
 
+/// The `expect` message for the app's global locks. A lock is poisoned only after a holder
+/// panicked, a bug that has already taken a thread down; no code here expects to recover from it.
+pub const POISONED: &str = "poisoned lock: a thread panicked while holding this state";
+
 /// Drop the calling thread to background priority, so heavy work (the first catalog sync, image
 /// decoding) yields CPU to the UI thread. No-op off Android.
 #[cfg(target_os = "android")]
 pub fn lower_priority() {
     // Linux nice values are per-thread; `who = 0` targets the calling thread. 10 ≈ Android's
     // THREAD_PRIORITY_BACKGROUND.
+    // SAFETY: `setpriority` takes plain integers and touches no memory of ours; a failure is
+    // reported through its return value, which is ignored.
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 10);
     }

@@ -27,6 +27,7 @@ use day::prelude::*;
 use crate::catalog;
 use crate::model::AppDetail;
 use crate::state::{self, InstallPhase, InstallUi};
+use crate::util::POISONED;
 
 pub use mk::{InstalledVersion, Status};
 
@@ -111,7 +112,7 @@ pub fn library() -> Signal<Library> {
 }
 
 fn publish(update: impl FnOnce(&mut Library)) {
-    let mut latest = LATEST.lock().unwrap();
+    let mut latest = LATEST.lock().expect(POISONED);
     let lib = latest.get_or_insert_with(Library::default);
     update(lib);
     lib.generation += 1;
@@ -134,7 +135,7 @@ static LISTED: Mutex<Option<HashMap<u64, Listed>>> = Mutex::new(None);
 fn remember(app: &AppDetail) {
     LISTED
         .lock()
-        .unwrap()
+        .expect(POISONED)
         .get_or_insert_with(HashMap::new)
         .insert(
             app.apple_item_id,
@@ -147,7 +148,7 @@ fn remember(app: &AppDetail) {
 }
 
 fn listed(item: u64) -> Option<Listed> {
-    LISTED.lock().unwrap().as_ref()?.get(&item).cloned()
+    LISTED.lock().expect(POISONED).as_ref()?.get(&item).cloned()
 }
 
 /// The installs one tap started, followed through to their end.
@@ -208,7 +209,7 @@ fn handle(event: mk::Event) {
         mk::Event::Library { apps, .. } => {
             let before: HashSet<u64> = LATEST
                 .lock()
-                .unwrap()
+                .expect(POISONED)
                 .as_ref()
                 .map(|l| {
                     l.apps
@@ -235,7 +236,7 @@ fn handle(event: mk::Event) {
         mk::Event::Confirming { ids } => {
             let prior = LATEST
                 .lock()
-                .unwrap()
+                .expect(POISONED)
                 .as_ref()
                 .map(|l| {
                     ids.iter()
@@ -246,7 +247,7 @@ fn handle(event: mk::Event) {
                         .collect()
                 })
                 .unwrap_or_default();
-            *IN_FLIGHT.lock().unwrap() = Some(InFlight {
+            *IN_FLIGHT.lock().expect(POISONED) = Some(InFlight {
                 items: ids.clone(),
                 prior,
                 ..Default::default()
@@ -259,7 +260,7 @@ fn handle(event: mk::Event) {
             }
         }
         mk::Event::Declined { ids, message } => {
-            let mut guard = IN_FLIGHT.lock().unwrap();
+            let mut guard = IN_FLIGHT.lock().expect(POISONED);
             if let Some(f) = guard.as_mut() {
                 f.items.retain(|i| !ids.contains(i));
                 f.failed = message.clone();
@@ -369,7 +370,7 @@ fn advance(flight: &mut InFlight, apps: &[mk::LibraryApp]) -> (Step, Vec<u64>) {
 /// Advance the install sheet from a library snapshot: progress while the system installs,
 /// then success (with the provenance record), a cancellation, or the system's error.
 fn follow(apps: &[mk::LibraryApp]) {
-    let mut guard = IN_FLIGHT.lock().unwrap();
+    let mut guard = IN_FLIGHT.lock().expect(POISONED);
     let Some(flight) = guard.as_mut() else {
         return;
     };
@@ -454,7 +455,7 @@ fn forget(items: Vec<u64>) {
 pub fn cancel() {
     let items = IN_FLIGHT
         .lock()
-        .unwrap()
+        .expect(POISONED)
         .as_ref()
         .map(|f| f.items.clone())
         .unwrap_or_default();

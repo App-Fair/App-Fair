@@ -23,3 +23,6 @@ uuid = { version = "1", features = ["v4"] }
 [[bin]]
 name = "appfair-install-token"
 path = "src/bin/appfair-install-token.rs"
+
+[lints]
+workspace = true
