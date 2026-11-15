@@ -395,6 +395,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     const KID: &str = "52c5cb04-1163-4a30-ad4f-a3433cd6a4f6";
     const NOW: i64 = 1_762_000_000;
@@ -514,18 +515,18 @@ mod tests {
         key.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
             .unwrap();
         // Seven days or more, or a missing developer, is refused.
-        assert!(matches!(
+        assert_matches!(
             signer.marketplace_token("6480579814", "x", NOW, MARKETPLACE_TOKEN_MAX_LIFETIME),
             Err(Error::Claims(_))
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             signer.marketplace_token("6480579814", " ", NOW, 60),
             Err(Error::Claims(_))
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             signer.marketplace_token("App Fair", "x", NOW, 60),
             Err(Error::Claims(_))
-        ));
+        );
     }
 
     #[test]
@@ -540,22 +541,16 @@ mod tests {
     fn bad_claims_and_keys_are_rejected() {
         let signer = Signer::from_pem(&testing::pkcs8_pem(), KID).unwrap();
         let no_issuer = Claims::new("App Fair", "a.b", DownloadType::Download);
-        assert!(matches!(
-            signer.sign(&no_issuer, NOW),
-            Err(Error::Claims(_))
-        ));
+        assert_matches!(signer.sign(&no_issuer, NOW), Err(Error::Claims(_)));
         let no_bundle = Claims::new("1", "", DownloadType::Download);
-        assert!(matches!(
-            signer.sign(&no_bundle, NOW),
-            Err(Error::Claims(_))
-        ));
+        assert_matches!(signer.sign(&no_bundle, NOW), Err(Error::Claims(_)));
         assert!(matches!(
             Signer::from_pem("not a key", KID),
             Err(Error::Key(_))
         ));
-        assert!(matches!(
+        assert_matches!(
             verify("a.b", &testing::public_pem(), NOW),
             Err(Error::Malformed(_))
-        ));
+        );
     }
 }

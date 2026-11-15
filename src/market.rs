@@ -608,6 +608,7 @@ pub fn catalog_changed() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn app(
         id: u64,
@@ -702,13 +703,13 @@ mod tests {
         let mut f = flight(&[1], &[(1, Some(10))]);
         advance(&mut f, &[app(1, Some(10), true, None)]);
         let (step, done) = advance(&mut f, &[app(1, Some(11), false, None)]);
-        assert!(matches!(
+        assert_matches!(
             step,
             Step::Ended {
                 phase: InstallPhase::Success,
                 ..
             }
-        ));
+        );
         assert_eq!(done, vec![1]);
     }
 
@@ -727,13 +728,13 @@ mod tests {
         let mut f = flight(&[1], &[(1, None)]);
         advance(&mut f, &[app(1, None, true, None)]);
         let (step, _) = advance(&mut f, &[app(1, None, false, Some("cancelled"))]);
-        assert!(matches!(
+        assert_matches!(
             step,
             Step::Ended {
                 phase: InstallPhase::Cancelled,
                 ..
             }
-        ));
+        );
     }
 
     #[test]
@@ -748,7 +749,7 @@ mod tests {
             &mut f,
             &[app(1, Some(11), false, None), app(2, Some(20), true, None)],
         );
-        assert!(matches!(step, Step::Progress { item: 2, .. }));
+        assert_matches!(step, Step::Progress { item: 2, .. });
         assert_eq!(done, vec![1]);
         // A finished install is recorded once, however many snapshots follow.
         let (step, done) = advance(
