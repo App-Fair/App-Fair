@@ -17,23 +17,19 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 
 use day::model::ModelId;
 use day::prelude::*;
 use day_persistence::prelude::*;
-use day_persistence::{
-    DatabaseWorker, DbError, ModelContainer, Sqlite, SqliteConnectionExt, SqliteDriver, Value,
-    WorkerRequest,
-};
+use day_persistence::{DatabaseWorker, DbError, ModelContainer, Sqlite, Value, WorkerRequest};
 
 use crate::fdroid::{self, IndexV2, Package};
 use crate::model::{AntiFeature, AppDetail, AppSummary, Category, RepoRow, SortOrder};
 
 /// The catalog file under the app's data directory.
-const FILE: &str = "catalog.db";
+const FILE: &str = "catalog.sqlite";
 
 /// The rank stored for an app its catalog did not rank, and for every app in a catalog without
 /// the `rank` extension: the largest value, so `ORDER BY rank` puts ranked apps first.
@@ -243,12 +239,10 @@ static WORKER: OnceLock<DatabaseWorker> = OnceLock::new();
 pub fn worker() -> &'static DatabaseWorker {
     WORKER.get_or_init(|| {
         let dir = crate::platform::data_dir();
-        let path = dir.join(FILE);
         match block_on(DatabaseWorker::open(move || {
             std::fs::create_dir_all(&dir)
                 .map_err(|e| DbError::driver(format!("creating {}: {e}", dir.display())))?;
-            remove_diesel_catalog(&path);
-            open(Sqlite::at(&path))
+            open(Sqlite::at(dir.join(FILE)))
         })) {
             Ok(worker) => worker,
             Err(e) => {
@@ -293,39 +287,6 @@ pub fn block_on<F: Future>(f: F) -> F::Output {
         }
         std::thread::park();
     }
-}
-
-/// App Fair 1.0 kept its catalog in a Diesel-managed `catalog.db`, a schema this build does not
-/// read. The catalog is a copy of what the repositories publish, so it syncs again rather than
-/// migrating. This build's catalog has the same file name, so only a file carrying Diesel's
-/// migration table is removed; the current catalog, with its user-added repositories and install
-/// records, stays.
-fn remove_diesel_catalog(path: &Path) {
-    if !is_diesel_catalog(path) {
-        return;
-    }
-    let name = path.as_os_str().to_owned();
-    for suffix in ["", "-wal", "-shm"] {
-        let mut file = name.clone();
-        file.push(suffix);
-        let _ = std::fs::remove_file(file);
-    }
-}
-
-/// Whether `path` is an App Fair 1.0 catalog: Diesel's embedded migrations always create
-/// `__diesel_schema_migrations`, and nothing in this build does.
-fn is_diesel_catalog(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    let Ok(mut conn) = Sqlite::at(path).open() else {
-        return false;
-    };
-    let probe = conn.query_one::<(i64,)>(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__diesel_schema_migrations'",
-        &[],
-    );
-    matches!(probe, Ok(Some(_)))
 }
 
 /// Open the catalog in `driver`, with the default catalog present.
@@ -1067,7 +1028,6 @@ pub fn marketplace_apps(db: &ModelContainer) -> Result<Vec<AppDetail>, DbError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use day_persistence::SqliteConnection;
 
     // A small F-Droid-compatible catalog and a diff onto it, to exercise the store and the
     // incremental update with no network.
@@ -1080,31 +1040,25 @@ mod tests {
         open(Sqlite::memory()).expect("in-memory catalog")
     }
 
-    /// A fresh directory under the system temp dir, removed by the caller.
-    fn scratch_dir(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("appfair-{name}-{}", std::process::id()));
+    #[test]
+    fn catalog_and_install_records_survive_reopen() {
+        let dir = std::env::temp_dir().join(format!("appfair-reopen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn current_catalog_survives_reopen() {
-        let dir = scratch_dir("reopen");
         let path = dir.join(FILE);
         let id = {
             let db = open(Sqlite::at(&path)).unwrap();
             let id = ensure_repo(&db, ADDR).unwrap();
-            db.save().unwrap();
+            record_install(&db, "com.example.alpha", id, 1_700_000_000).unwrap();
             id
         };
-        remove_diesel_catalog(&path);
         let db = open(Sqlite::at(&path)).unwrap();
         assert_eq!(
             repo(&db, id).unwrap().map(|r| r.address),
             Some(ADDR.to_string()),
             "a user-added catalog must survive a relaunch"
         );
+        assert_eq!(install_source(&db, "com.example.alpha").unwrap(), Some(id));
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1154,23 +1108,6 @@ mod tests {
         assert_eq!(apps.len(), SEARCH_LIMIT);
         assert_eq!(apps[0].name, "alpha");
         assert_eq!(apps[1].name, "Beta 0000");
-    }
-
-    #[test]
-    fn diesel_catalog_is_removed() {
-        let dir = scratch_dir("diesel");
-        let path = dir.join(FILE);
-        {
-            let mut conn = Sqlite::at(&path).open().unwrap();
-            conn.execute_batch(
-                "CREATE TABLE __diesel_schema_migrations (version TEXT PRIMARY KEY NOT NULL);
-                 CREATE TABLE repos (id INTEGER PRIMARY KEY, address TEXT NOT NULL);",
-            )
-            .unwrap();
-        }
-        remove_diesel_catalog(&path);
-        assert!(!path.exists(), "an App Fair 1.0 catalog is replaced");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn setup(locale: &str) -> (ModelContainer, u64) {
