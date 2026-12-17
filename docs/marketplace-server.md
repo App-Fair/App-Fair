@@ -187,7 +187,7 @@ redirects), as the Worker serves it at `https://appfair.cloud/.well-known/market
 
 ## Ingestion
 
-App Store Connect posts `AlternativeDistributionPackageVersionAvailable` to
+App Store Connect posts `alternativeDistributionPackageVersionCreated` to
 `https://api.appfair.cloud/v1/notifications`, signed (`x-apple-signature: hmacsha256=…`) with the
 secret registered with the webhook. The Worker:
 
@@ -201,8 +201,9 @@ secret registered with the webhook. The Worker:
 4. marks the version available and asks appfair.net to rebuild, whose `aggregate.mjs` adds
    `distribution.adp` and the notarized version to the app's iOS entry in `appindex.v1.json`.
 
-Handle the removal notifications (a developer withdrawing an app, an Apple take-down) by dropping
-the app from the catalog and answering `failures` / token refusals for it.
+Package and territory availability events update separate, timestamped rules in D1. A removal
+can target one version, a territory or an entire app. Ingestion and callbacks never clear them.
+The Worker also accepts the legacy notification formats during migration.
 
 ## The catalog
 
@@ -260,8 +261,11 @@ domain). AltStore sources carry no Apple version id, so their apps update throug
       `c3984703-566f-4632-ace0-1f394fd6912b`). App Store Connect first required a team-level
       alternative distribution key: the same public key, uploaded again without an app link
       (`ba9a5fd2-94f5-413d-803d-06e95c6b49d3`). Domains and keys need an Admin API key.
-- [x] Marketplace webhook `https://api.appfair.cloud/v1/notifications` registered (2026-11-12,
+- [x] Legacy marketplace webhook `https://api.appfair.cloud/v1/notifications` registered (2026-11-12,
       `e4cce735-771f-43d9-82fa-d9a21d1df43d`), with its secret.
+- [x] Current marketplace webhook `e8ac91f2-e98d-45f2-aa7a-f75f809b0a28` enabled for all
+      three events. Apple recorded a successful signed ping on 2026-12-17.
+- [ ] Confirm a real delivery after App Fair itself is Ready for Distribution.
 - [x] Fleet Reader, Games Fair, and Stanza Redux added to App Fair's marketplace entry beside Net
       Skip (2026-11-12).
 - [x] App License Delivery certificates reissued (2026-11-12, valid to 2027-12-12; the 2024 ones
@@ -291,7 +295,7 @@ domain). AltStore sources carry no Apple version id, so their apps update throug
       while App Fair is closed all reach the server and complete.
 - [ ] The install sheet shows the server's refusal text for an app it does not distribute.
 - [ ] The marketplace app is distributed from App Fair's website (the `marketplace-kit://` install
-      link on appfair.net), the only way a marketplace itself installs.
+      link on the registered package host), the only way a marketplace itself installs.
 
 ## Not yet done
 

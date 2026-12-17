@@ -1,8 +1,48 @@
-# App Fair — release & Google Play review notes
+# App Fair releases
 
-This file covers how to build and submit the Android release, and the **app-review risks** to weigh
-before submitting to Google Play. The version comes from `Cargo.toml`, the build number from
-`Day.toml`.
+## iOS marketplace notarization
+
+A stable `vX.Y.Z` push to App-Fair/App-Fair triggers the existing Day release build, then the
+`ios-notarization` job in [.github/workflows/ci.yml](.github/workflows/ci.yml). Increment the Day
+build number and package version together. The existing v1.0.2 tag already uses build 4.
+The job checks both targets against the tag and signs the MarketplaceKit extension before the
+host app. It reads the unsigned IPA and screenshots from the same workflow run.
+
+Apple’s [notarization review](https://developer.apple.com/help/app-store-connect/managing-alternative-distribution/submit-for-notarization/)
+uses the iOS marketplace record `6480579814`, bundle `org.appfair.AppFair`. The first release
+can rename the empty 0.0.1 draft. Each new version sets `NOTARIZATION` and `AFTER_APPROVAL`.
+The workflow uploads through altool, waits for the exact build to process, seeds missing
+English screenshots and listing fields and checks the selected build and review type again.
+It refuses mixed submissions. A rerun can reuse a processed build or a matching review.
+Apple decides whether to approve the version. Watch its state in
+[App Store Connect](https://appstoreconnect.apple.com/apps/6480579814/distribution/ios/version/inflight).
+
+On 2026-12-17 Apple calculated a 4+ rating for App Fair. The review contact is recorded on
+the initial draft. Review the answers again if features or content change.
+
+The iOS host declares `ITSAppUsesNonExemptEncryption=false`. HTTPS uses URLSession
+and SHA-256 verifies file integrity. The server-side token signer is outside the shipped
+iOS dependency graph. Reassess the [encryption declaration](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)
+when changing encryption, networking or dependencies. CI checks the packaged plist before signing.
+
+Before submission, verify that the website, privacy policy
+and screenshots describe the shipped marketplace. The Android metadata in `store/storefront.toml`
+is excluded from the iOS upload. After approval, obtain the marketplace’s own package separately.
+Apple sends automatic events for participating apps only.
+
+The `ios-notarization` GitHub environment is restricted to tags matching `v*.*.*`. Limit who can
+create these tags. The signing step reads `DAY_APPLE_CERT_P12`, `DAY_APPLE_CERT_PASSWORD`,
+`DAY_IOS_PROFILE_B64` and `MARKETPLACE_EXTENSION_PROFILE_B64`. The submission step reads
+`DAY_ASC_KEY_ID`, `DAY_ASC_ISSUER` and `DAY_ASC_KEY_B64`. Renew the certificate and both
+profiles before 2027-09-07. Verify changes with `node --test .github/ios/submit.test.mjs`.
+
+## Android release and Google Play review notes
+
+Starting with the next tag after v1.0.2, Day signs both APK and AAB with the App Fair
+publisher key. The repository's Actions secrets are `DAY_ANDROID_KEYSTORE_B64`,
+`DAY_ANDROID_KEY_ALIAS`, `DAY_KS_PASS` and `DAY_KEY_PASS`. The expected signing
+certificate SHA-256 is `082e7b25ea1120bfb1b5e72a15dd359a5300b7b7d44297271ee0c870285bff38`.
+The v1.0.2 APK and development builds use a different certificate. Play upload is disabled.
 
 ## Build a signed release
 
@@ -70,10 +110,8 @@ and `getPackageInfo`, avoiding `QUERY_ALL_PACKAGES` entirely. Option (b) is the 
 feasible for the catalog sizes involved; it removes one whole review surface.
 
 ### 4. Required Play Console items that are not code (must be completed in the console)
-- **Privacy policy URL** — required. `PRIVACY.md` is written; **host it at a public URL** and enter
-  that URL in Play Console. (Update the placeholder contact address first.)
-- **Data safety form** — App Fair collects no personal data; declare "No data collected" and note it
-  facilitates user-initiated downloads. Be accurate.
+- **Privacy policy URL** — required. `PRIVACY.md` is written; verify the public policy and enter its URL in Play Console.
+- **Data safety form** — review the shipped Android app and catalog traffic before completing the form.
 - **Content rating** questionnaire, **Target audience** (not directed at children), **App category**
   (Tools / or Libraries & Demo), **contact email**, and a **store contact website**.
 - **Play App Signing** — enroll; the `keystore.jks` here becomes your **upload key** (Google holds
@@ -90,10 +128,3 @@ feasible for the catalog sizes involved; it removes one whole review surface.
   page-alignment (`day pack` runs `zipalign`), which Android 15+ devices require.
 - Confirm the "App Fair" name/trademark is clear for your account (these keys belong to the App Fair
   project, so this should be fine).
-
-## Bottom line
-The build, signing, bundle, icon, and listing are release-ready and the fastlane pipeline is proven
-up to the one manual step (creating the app in Play Console). The **material risk is policy, not
-mechanics**: App Fair is an app store that installs other apps, which Google Play restricts heavily.
-Decide the distribution strategy (Play closed testing + declarations vs. F-Droid/direct/GitHub)
-before investing in the production submission.

@@ -50,3 +50,57 @@ jobs:
       # deterministic and no 50 MB F-Droid index downloads in CI.
       launch-env: APP_FAIR_MOCK=1
       locales: en fr
+      # App Fair needs two profiles and a NOTARIZATION review. Only the job below
+      # can access its distribution credentials. The Android release stays on GitHub.
+      upload-ios: "false"
+      upload-play: "false"
+
+  check-notarization:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node --test .github/ios/submit.test.mjs
+
+  ios-notarization:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'App-Fair/App-Fair'
+    needs: [app, appfair-lint, check-notarization]
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: ios-notarization
+    concurrency:
+      group: app-fair-ios-notarization
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Require a stable release tag
+        run: '[[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/ios
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-ios-uikit
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: screenshots-ios-uikit*
+          path: shots
+      - name: Sign the app and MarketplaceExtension from this run
+        env:
+          DAY_APPLE_CERT_P12: ${{ secrets.DAY_APPLE_CERT_P12 }}
+          DAY_APPLE_CERT_PASSWORD: ${{ secrets.DAY_APPLE_CERT_PASSWORD }}
+          DAY_IOS_PROFILE_B64: ${{ secrets.DAY_IOS_PROFILE_B64 }}
+          MARKETPLACE_EXTENSION_PROFILE_B64: ${{ secrets.MARKETPLACE_EXTENSION_PROFILE_B64 }}
+        run: |
+          set -euo pipefail
+          ipas=(dist/*-unsigned.ipa)
+          [[ ${#ipas[@]} == 1 && -f "${ipas[0]}" ]]
+          python3 .github/ios/sign.py "${ipas[0]}" signed.ipa "$GITHUB_REF_NAME"
+      - name: Upload, wait for processing and submit only for notarization
+        env:
+          DAY_ASC_KEY_ID: ${{ secrets.DAY_ASC_KEY_ID }}
+          DAY_ASC_ISSUER: ${{ secrets.DAY_ASC_ISSUER }}
+          DAY_ASC_KEY_B64: ${{ secrets.DAY_ASC_KEY_B64 }}
+        run: node .github/ios/submit.mjs
