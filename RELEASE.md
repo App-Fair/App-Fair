@@ -38,11 +38,16 @@ profiles before 2027-09-07. Verify changes with `node --test .github/ios/submit.
 
 ## Android release and Google Play review notes
 
-Starting with the next tag after v1.0.2, Day signs both APK and AAB with the App Fair
-publisher key. The repository's Actions secrets are `DAY_ANDROID_KEYSTORE_B64`,
-`DAY_ANDROID_KEY_ALIAS`, `DAY_KS_PASS` and `DAY_KEY_PASS`. The expected signing
-certificate SHA-256 is `082e7b25ea1120bfb1b5e72a15dd359a5300b7b7d44297271ee0c870285bff38`.
-The v1.0.2 APK and development builds use a different certificate. Play upload is disabled.
+The v1.0.3 tag produced development-signed artifacts and never published a release.
+Before tagging v1.0.4, confirm `daybrite/actions@v1` includes the `android-certificate-sha256`
+workflow input and the `verify-android` action.
+
+Release tags forward the repository secrets `DAY_ANDROID_KEYSTORE_B64`, `DAY_ANDROID_KEY_ALIAS`,
+`DAY_KS_PASS` and `DAY_KEY_PASS` by name. Preflight must select `sign_targets=android-material`.
+The signing job verifies the APK and AAB against the App Fair publisher certificate
+(`082e7b25ea1120bfb1b5e72a15dd359a5300b7b7d44297271ee0c870285bff38`) before uploading
+either signed artifact. A failed check blocks the GitHub release and iOS submission.
+Development builds use a different certificate. Play upload is disabled.
 
 ## Build a signed release
 

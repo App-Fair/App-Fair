@@ -38,9 +38,17 @@ jobs:
     uses: daybrite/actions/.github/workflows/dayapp.yml@v1
     permissions:
       contents: write # release assets on tags
-    secrets: inherit
+    # The reusable workflow is in a different organization. Pass only the
+    # Android signing secrets, and only on release tags. Apple keys stay in
+    # the ios-notarization environment.
+    secrets:
+      DAY_ANDROID_KEYSTORE_B64: ${{ github.ref_type == 'tag' && secrets.DAY_ANDROID_KEYSTORE_B64 || '' }}
+      DAY_ANDROID_KEY_ALIAS: ${{ github.ref_type == 'tag' && secrets.DAY_ANDROID_KEY_ALIAS || '' }}
+      DAY_KS_PASS: ${{ github.ref_type == 'tag' && secrets.DAY_KS_PASS || '' }}
+      DAY_KEY_PASS: ${{ github.ref_type == 'tag' && secrets.DAY_KEY_PASS || '' }}
     with:
       targets: android-material, ios-uikit
+      android-certificate-sha256: "082e7b25ea1120bfb1b5e72a15dd359a5300b7b7d44297271ee0c870285bff38"
       preflight-checks: fmt, clippy, test
       # PRs, including Dependabot's, and release tags test the committed lock.
       # Nightly checks use published crates, and a manual branch run can test Day main.
