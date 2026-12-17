@@ -36,7 +36,7 @@ pub use day_bridge::{Error, Support};
 pub const DEFAULT_SERVER: &str = "https://api.appfair.cloud";
 
 /// Where every alternative distribution package App Fair distributes is downloaded from:
-/// `<base>/<appleItemId>/`, which redirects to the files on the app's own GitHub release.
+/// `<base>/<appleItemId>/`, which streams the files from the app's own GitHub release.
 pub const DEFAULT_PACKAGES: &str = "https://packages.appfair.cloud";
 
 /// The domain App Store Connect knows as App Fair's marketplace domain (registered 2026-11-12). A
@@ -75,27 +75,6 @@ pub struct Status {
     /// The highest age rating this device may install (iOS 26 and later).
     pub maximum_age_rating: Option<i64>,
     pub error: Option<String>,
-}
-
-/// The regions where Apple allows alternative app marketplaces: the European Union's member
-/// states, Japan, and Brazil (MarketplaceKit "Participating in alternative distribution for
-/// specific regions"). Alpha-2 and alpha-3 codes, since the system's region string is either.
-const MARKETPLACE_REGIONS: &[&str] = &[
-    "AT", "AUT", "BE", "BEL", "BG", "BGR", "HR", "HRV", "CY", "CYP", "CZ", "CZE", "DK", "DNK",
-    "EE", "EST", "FI", "FIN", "FR", "FRA", "DE", "DEU", "GR", "GRC", "HU", "HUN", "IE", "IRL",
-    "IT", "ITA", "LV", "LVA", "LT", "LTU", "LU", "LUX", "MT", "MLT", "NL", "NLD", "PL", "POL",
-    "PT", "PRT", "RO", "ROU", "SK", "SVK", "SI", "SVN", "ES", "ESP", "SE", "SWE", "JP", "JPN",
-    "BR", "BRA",
-];
-
-impl Status {
-    /// `Some(false)` when the device's catalog region is known and Apple allows no alternative
-    /// marketplaces there; `None` when the region is unknown (before iOS 26.2), in which case the
-    /// system itself refuses an install it cannot honor.
-    pub fn region_supported(&self) -> Option<bool> {
-        let region = self.catalog_region.as_deref()?.trim().to_ascii_uppercase();
-        Some(MARKETPLACE_REGIONS.contains(&region.as_str()))
-    }
 }
 
 /// An installed app's version, as the system records it.
@@ -641,19 +620,6 @@ mod tests {
             package_url(packages, "appfair.cloud", None, 42),
             "https://packages.appfair.cloud/42/"
         );
-    }
-
-    #[test]
-    fn regions_follow_apples_list() {
-        let status = |r: Option<&str>| Status {
-            catalog_region: r.map(String::from),
-            ..Default::default()
-        };
-        assert_eq!(status(Some("fr")).region_supported(), Some(true));
-        assert_eq!(status(Some("DEU")).region_supported(), Some(true));
-        assert_eq!(status(Some("JP")).region_supported(), Some(true));
-        assert_eq!(status(Some("US")).region_supported(), Some(false));
-        assert_eq!(status(None).region_supported(), None);
     }
 
     #[test]

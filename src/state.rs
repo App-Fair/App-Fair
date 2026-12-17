@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use day::prelude::*;
-use day::reactive::Resource;
+use day::reactive::AsyncData;
 use day_persistence::{DbError, ModelContainer};
 
 use crate::catalog;
@@ -199,7 +199,7 @@ where
     F: Future<Output = Result<T, DbError>> + 'static,
 {
     let value = Signal::new(initial);
-    Resource::new(source, move |s| {
+    AsyncData::new(source, move |s| {
         let fetched = fetch(s);
         async move {
             match fetched.await {

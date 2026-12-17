@@ -4,13 +4,9 @@
 # Scaffolded project guidance belongs to the app, even with a global AGENTS.md ignore.
 !/AGENTS.md
 
-# Cargo.lock: App Fair builds against the tip of Day's main branch (CI resolves the lock fresh
-# with `update-day-deps`), and a local `day patch --local` build rewrites the lock into
-# machine-local paths, so the lock stays out of the repository.
-Cargo.lock
-
-# Machine-local: `day patch --local <day-checkout>` writes this to build against a checkout
-# instead of the git dependency. CI has no such file and resolves git.
+# Commit a crates.io-only Cargo.lock for reproducible release tags. Generate and validate
+# it without local patches; a development lock can contain machine-local dependencies.
+# Only the machine-local overrides from `day patch --local` are ignored here.
 /.cargo/config.toml
 
 # What the desktop leaves behind in any directory it shows.

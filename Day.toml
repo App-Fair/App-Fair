@@ -30,6 +30,12 @@ android = [
 [android]
 resource-overlays = ["platform/android/res"]
 
+# Development and distribution use the same Alternative App Marketplace entitlement.
+# The extension shares the App Group and has its own provisioning profile.
+[signing.ios]
+team = "25KG25YA3R"
+entitlements = "platform/ios/AppFair.entitlements"
+
 # Release signing. `day pack -t android-material` resolves these `${VAR}` refs at pack time and
 # writes the Gradle signingConfig; a missing var degrades to a dev keystore (validate with
 # `day sign --check`). Set the vars from the release keystore and its properties:

@@ -2,7 +2,7 @@
 name = "app-fair-marketplace"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version.workspace = true
 license = "MPL-2.0"
 description = "App Fair's bridge to Apple's MarketplaceKit: install, update, launch and delete apps as an alternative app marketplace"
 publish = false

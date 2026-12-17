@@ -15,8 +15,10 @@ the App License Delivery service as a Cloudflare Container (`license/`); its REA
 and deployment. Static pieces (the catalog, the license certificates, the license-resolution
 page) are on appfair.net, and package files live on each app's own GitHub release.
 
-Nothing here can be exercised from the United States: installing through a marketplace needs a
-device and Apple Account in a supported region, and an approved marketplace entitlement.
+[Apple allows development and Ad Hoc testing](https://developer.apple.com/documentation/marketplacekit/creating-an-alternative-app-marketplace)
+on supported physical devices worldwide. TestFlight and web distribution require a supported
+region and a matching Apple Account. Testing an app installation also requires the developer
+relationship in App Store Connect and a published alternative distribution package.
 
 ## Why a server at all
 
@@ -137,8 +139,9 @@ let token = signer.sign(&claims, unix_now)?;
 `manifest.json` (byte for byte as App Store Connect delivered it), `signature`,
 `variant/<publicId>.ipa`, `delta/<publicId>.ipa`. Nothing is stored there: every file is a release
 asset of the app's own GitHub repository, attached by the App Fair Publisher
-(`appfair/appfair-apps`, `adp.yml`) as `x-adp-<appleVersionId>-<path with / as ->`, and each request
-is answered with a redirect to it (or the bytes streamed through, should iOS refuse a redirect).
+(`appfair/appfair-apps`, `adp.yml`) as `x-adp-<appleVersionId>-<path with / as ->`, and the Worker
+follows the GitHub redirects itself. Keep `DOWNLOADS = "stream"` so iOS receives the original
+signed bytes directly from the marketplace domain, including for range requests.
 
 A catalog's `adp.url` is used as is when it is on the marketplace domain (`appfair.cloud` or a
 subdomain, over HTTPS); a URL anywhere else (a GitHub release, an AltStore PAL host) is replaced by
@@ -177,9 +180,10 @@ redirects), as the Worker serves it at `https://appfair.cloud/.well-known/market
   `installVerificationToken` (signed as above, `dtype: redownload`), and `appShareURL`; `updates`
   adds `bundleVersion` and `shortVersionString`. An app no longer offered goes in `failures` with
   `code: 404`.
-- Every request carries the header the extension adds, `X-AppFair-Account: <account>`. Nothing
-  requires authorization, so the server never answers 401; were one to, the extension's
-  `requestFailed` returns `false` (there is no sign-in to renew).
+- The extension returns no additional headers for system requests. Public package downloads
+  need no account, and clients may forward custom headers across redirects. App Fair supplies
+  its anonymous account directly in the install token exchange. There is no sign-in to renew,
+  so the extension returns `false` from `requestFailed`.
 
 ## Ingestion
 
@@ -233,19 +237,17 @@ domain). AltStore sources carry no Apple version id, so their apps update throug
 
 ## Go-live checklist
 
-When Apple approves App Fair as an alternative app marketplace:
-
 **Apple Developer and App Store Connect**
 
-- [ ] Request the marketplace entitlement for each region (EU; separately Japan and Brazil):
-      `com.apple.developer.marketplace.app-installation`. It needs a **new** bundle id; if
-      `org.appfair.AppFair` already has App Store history, pick a new one and update
-      `Day.toml [app] id`, the App Group, and `DEFAULT_APP_GROUP`.
+- [x] Apple approved Alternative App Marketplace for `org.appfair.AppFair` on 2026-12-16.
+      Development, Ad Hoc and App Store Connect provisioning use the same
+      `com.apple.developer.marketplace.app-installation` entitlement on the host app.
 - [x] Register the App Group `group.org.appfair.AppFair` and enable it for the app and for
       `org.appfair.AppFair.MarketplaceExtension` (done 2026-11-11).
-- [x] Development profiles for both bundle ids with the marketplace capability (app) and the App
-      Group (both): Xcode's team profiles, which include it (done 2026-11-11). Distribution
-      profiles wait on the distribution entitlement.
+- [x] Development and Ad Hoc profiles for both bundle IDs grant the shared App Group.
+      The app profile also grants marketplace installation. The Ad Hoc profiles generated
+      on 2026-12-16 cover the iPhone 12 mini.
+- [ ] Verify both App Store Connect profiles and the exported app before distribution.
 - [x] Alternative distribution key uploaded (2026-11-12): id
       `b3818104-a7f6-4bd7-8af0-ee63bad3e348`, linked to the App Fair app record (Apple ID
       6480579814). The private key is outside any repository, in
@@ -281,12 +283,10 @@ When Apple approves App Fair as an alternative app marketplace:
 
 **The app** (already in place; verify on a device in a supported region)
 
-- [ ] `platform/ios/AppFair.entitlements` (marketplace + App Group) and
-      `platform/ios/MarketplaceExtension/MarketplaceExtension.entitlements` (App Group) match the
-      profiles. Day signs with the file's entitlements, minus whatever a profile does not grant,
-      and warns about each one it drops.
-- [ ] `MKSellsDigitalGoods` is `false` in `platform/ios/Runner/Info.plist` (App Fair sells
-      nothing; selling would require Core Technology Commission reporting).
+- [x] Verified the signed Ad Hoc app and extension on 2026-12-16. The app has the
+      marketplace entitlement and both share `group.org.appfair.AppFair`. Verify these
+      in each signed build because Day drops entitlements a profile does not grant.
+- [x] Verified that `MKSellsDigitalGoods` is `false` in the built app.
 - [ ] Install, update, Update all, Open, Delete, cancel during download, and an automatic update
       while App Fair is closed all reach the server and complete.
 - [ ] The install sheet shows the server's refusal text for an app it does not distribute.

@@ -88,6 +88,17 @@ flow:
   - wait_for: { id: detail_install }
   - wait_idle:
   - screenshot: 05-wikipedia
+  # Wikipedia declares the Internet permission and Tracking in the Android fixture.
+  - scroll_to: { id: "permission:android.permission.INTERNET", only_on: [android-material] }
+  - tap: { id: "permission:android.permission.INTERNET", only_on: [android-material] }
+  - assert_text: { id: "permission_identifier:android.permission.INTERNET", text: "android.permission.INTERNET", only_on: [android-material] }
+  - tap: { id: "permission:android.permission.INTERNET", only_on: [android-material] }
+  - assert_missing: { id: "permission_identifier:android.permission.INTERNET", only_on: [android-material] }
+  - scroll_to: { id: "antifeature:Tracking", only_on: [android-material] }
+  - tap: { id: "antifeature:Tracking", only_on: [android-material] }
+  - assert_visible: { id: "antifeature_explanation:Tracking", only_on: [android-material] }
+  - tap: { id: "antifeature:Tracking", only_on: [android-material] }
+  - assert_missing: { id: "antifeature_explanation:Tracking", only_on: [android-material] }
   - nav_back:
   - wait_idle:
 

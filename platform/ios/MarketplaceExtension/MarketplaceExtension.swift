@@ -4,7 +4,6 @@
 // App Fair's marketplace extension (EXExtensionPointIdentifier `com.apple.marketplace.extension`).
 // The system runs it while App Fair itself may not be running, to:
 //
-//   - decorate its requests to the marketplace server with the device's anonymous account;
 //   - learn the newest version App Fair's catalogs offer for each installed app;
 //   - fetch the install verification tokens its automatic updates need;
 //   - report a failed request (App Fair has no sign-in, so there is nothing to repair).
@@ -103,8 +102,9 @@ struct AppFairMarketplaceExtension: MarketplaceAppExtension {
     init() {}
 
     func additionalHeaders(for request: URLRequest, account: String) async -> [String: String] {
-        // The server authorizes downloads by the same anonymous account the app's installs used.
-        ["X-AppFair-Account": account]
+        // Only the install token exchange needs the account. Public package requests can
+        // follow redirects to other hosts, and clients may forward custom headers.
+        [:]
     }
 
     func availableAppVersions(forAppleItemIDs ids: [AppleItemID]) async -> [AppVersion] {

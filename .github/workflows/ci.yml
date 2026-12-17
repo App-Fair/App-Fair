@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       day-main:
-        description: Build against day's main branch instead of the newest release
+        description: Build against Day main instead of the committed release lock
         type: boolean
         default: false
 # The repository's own jobs run this checkout's code with a read-only token. The write grants
@@ -24,6 +24,16 @@ permissions:
   contents: read
 
 jobs:
+  # The App Fair module rule on its own (the App Fair group in Settings, from day-piece-appfair).
+  # The catalog's other rules cover the flavor manifest, the license, and source headers, which
+  # this app does not follow yet.
+  appfair-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: appfair/appfair-apps/.github/actions/appfair-lint@main
+        with:
+          only: appfair-module
   app:
     uses: daybrite/actions/.github/workflows/dayapp.yml@v1
     permissions:
@@ -32,9 +42,9 @@ jobs:
     with:
       targets: android-material, ios-uikit
       preflight-checks: fmt, clippy, test
-      # Day's main on a push, the newest release nightly, resolved once per run so every leg
-      # compiles the same one (the lock is not committed; see .gitignore).
-      day-deps: ${{ inputs.day-main && 'main' || 'auto' }}
+      # PRs, including Dependabot's, and release tags test the committed lock.
+      # Nightly checks use published crates, and a manual branch run can test Day main.
+      day-deps: app
       scripts: dayscript/walkthrough.yaml
       # The walkthrough runs against the bundled offline catalog, so its screenshots are
       # deterministic and no 50 MB F-Droid index downloads in CI.

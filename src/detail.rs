@@ -4,7 +4,7 @@
 
 use day::async_image::{ContentMode, async_image};
 use day::prelude::*;
-use day::reactive::Resource;
+use day::reactive::AsyncData;
 
 use crate::model::AppDetail;
 use crate::ui::{ACCENT, PLACEHOLDER};
@@ -14,11 +14,8 @@ use crate::{catalog, icons, market, platform, res, state};
 /// Anti-feature amber and incompatibility red, each holding its contrast on light and dark grounds.
 const WARN: Color = Color::hex(0xD8_8A_0B);
 pub(crate) const DANGER: Color = Color::hex(0xE5_48_4D);
-/// The neutral glyph tint (the trailing info mark).
-const GLYPH: Color = Color::rgba(0.5, 0.5, 0.55, 1.0);
-
 pub fn detail_page(repo_id: u64, pkg: String) -> impl Piece {
-    let detail = Resource::new(
+    let detail = AsyncData::new(
         || (),
         move |_| {
             let pkg = pkg.clone();
@@ -95,13 +92,8 @@ fn market_body(app: &AppDetail) -> AnyPiece {
     .any();
     let app_for_compat = app.clone();
     let compat = keyed(
-        move || {
-            Some((
-                met.get(),
-                library.get().status.and_then(|s| s.region_supported()),
-            ))
-        },
-        move |(met, region)| market_compatibility(&app_for_compat, *met, *region),
+        move || Some(met.get()),
+        move |met| market_compatibility(&app_for_compat, *met),
     );
     scroll(
         column((
@@ -161,16 +153,10 @@ fn market_action(app: &AppDetail, compatible: bool) -> AnyPiece {
     }
 }
 
-/// The compatibility line for a marketplace app: whether Apple allows marketplaces in this
-/// region at all, then whether the installer accepts this device.
-fn market_compatibility(app: &AppDetail, met: bool, region: Option<bool>) -> Option<AnyPiece> {
-    let (icon, text, color) = if region == Some(false) {
-        (
-            res::vectors::incompatible,
-            res::str::market_region().format(),
-            DANGER,
-        )
-    } else if !met {
+/// Show the result of MarketplaceKit's device requirements check. The catalog region
+/// cannot predict whether the system will allow a particular installation.
+fn market_compatibility(app: &AppDetail, met: bool) -> Option<AnyPiece> {
+    let (icon, text, color) = if !met {
         (
             res::vectors::incompatible,
             res::str::compatible_needs_ios(app.min_os.clone()).format(),
@@ -594,23 +580,20 @@ fn permissions(app: &AppDetail) -> Option<impl Piece> {
         .iter()
         .map(|p| {
             let (title, desc) = platform::permission_info(p);
+            let id = day::id!(permission, p);
             let raw = p.clone();
-            let dialog_title = title.clone();
-            info_row(res::vectors::permission, ACCENT, title, None, move || {
-                let (dialog_title, desc, raw) = (dialog_title.clone(), desc.clone(), raw.clone());
-                day::task(async move {
-                    let sys = crate::res::str::perm_system_label().format();
-                    let body = if desc.is_empty() {
-                        format!("{sys}\n{raw}")
-                    } else {
-                        format!("{desc}\n\n{sys}\n{raw}")
-                    };
-                    alert(dialog_title)
-                        .message(body)
-                        .button(crate::res::str::btn_ok(), ())
-                        .present()
-                        .await;
-                });
+            info_row(res::vectors::permission, ACCENT, title, id, move || {
+                column((
+                    (!desc.is_empty()).then(|| label(desc.clone())),
+                    label(crate::res::str::perm_system_label())
+                        .font(Font::Footnote)
+                        .secondary(),
+                    label(raw.clone())
+                        .selectable()
+                        .id(day::id!(permission_identifier, &raw)),
+                ))
+                .align(HAlign::Leading)
+                .spacing(Space::XS)
             })
         })
         .collect();
@@ -629,26 +612,19 @@ fn anti_features(app: &AppDetail) -> Option<impl Piece> {
         .iter()
         .map(|af| {
             let (name, desc) = (af.name.clone(), af.description.clone());
-            let dialog_title = name.clone();
+            let key = af.key.clone();
             info_row(
                 res::vectors::anti_feature,
                 WARN,
                 name,
-                Some(WARN),
+                day::id!(antifeature, &key),
                 move || {
-                    let (dialog_title, desc) = (dialog_title.clone(), desc.clone());
-                    day::task(async move {
-                        let body = if desc.is_empty() {
-                            crate::res::str::antifeature_no_desc().format()
-                        } else {
-                            desc
-                        };
-                        alert(dialog_title)
-                            .message(body)
-                            .button(crate::res::str::btn_ok(), ())
-                            .present()
-                            .await;
-                    });
+                    label(if desc.is_empty() {
+                        crate::res::str::antifeature_no_desc().format()
+                    } else {
+                        desc.clone()
+                    })
+                    .id(day::id!(antifeature_explanation, &key))
                 },
             )
         })
@@ -659,29 +635,24 @@ fn anti_features(app: &AppDetail) -> Option<impl Piece> {
     ))
 }
 
-/// One tappable card: a leading category glyph, the title (in `title_color`, else the label
-/// color), and a trailing info glyph that signals the row opens a details dialog.
-fn info_row(
+/// Keep the category icon and name visible while the explanation opens inline.
+fn info_row<P: Piece>(
     icon: VectorName,
     tint: Color,
     title: String,
-    title_color: Option<Color>,
-    on_tap: impl Fn() + 'static,
+    id: day::ElementId,
+    details: impl Fn() -> P + 'static,
 ) -> impl Piece {
-    let title = label(title).font(Font::Body);
     row((
-        vector(icon).tint(tint).frame(24.0, 24.0),
-        match title_color {
-            Some(color) => title.color(color),
-            None => title,
-        }
-        .grow(Dimension::Width),
-        vector(res::vectors::info).tint(GLYPH).frame(18.0, 18.0),
+        vector(icon).tint(tint).frame(24.0, 24.0).decorative(),
+        disclosure_group(title, details)
+            .grouped()
+            .id(id)
+            .grow(Dimension::Width),
     ))
     .spacing(Space::M)
-    .align(VAlign::Center)
+    .align(VAlign::Top)
     .card()
-    .on_tap(on_tap)
 }
 
 fn links(app: &AppDetail) -> impl Piece {

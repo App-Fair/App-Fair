@@ -21,10 +21,13 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake, Waker};
 
-use day::model::{ModelId, Source};
+use day::model::ModelId;
 use day::prelude::*;
 use day_persistence::prelude::*;
-use day_persistence::{DatabaseWorker, DbError, ModelContainer, Sqlite, Value, WorkerRequest};
+use day_persistence::{
+    DatabaseWorker, DbError, ModelContainer, Sqlite, SqliteConnectionExt, SqliteDriver, Value,
+    WorkerRequest,
+};
 
 use crate::fdroid::{self, IndexV2, Package};
 use crate::model::{AntiFeature, AppDetail, AppSummary, Category, RepoRow, SortOrder};
@@ -74,7 +77,9 @@ pub const SEARCH_LIMIT: usize = 500;
 #[derive(Model, Clone, Default, PartialEq, Debug)]
 #[model(table = "repos")]
 pub struct Repo {
-    #[model(id)]
+    /// Handed out by the catalog and never reused: an install record names its catalog by id
+    /// and outlives the catalog's removal, so a removed catalog's id must never name another.
+    #[model(id, auto)]
     pub id: u64,
     /// An F-Droid repository's base address, without the index file name
     /// (`https://f-droid.org/repo`); an App Index or AltStore document's own URL.
@@ -242,7 +247,7 @@ pub fn worker() -> &'static DatabaseWorker {
         match block_on(DatabaseWorker::open(move || {
             std::fs::create_dir_all(&dir)
                 .map_err(|e| DbError::driver(format!("creating {}: {e}", dir.display())))?;
-            remove_diesel_catalog(&dir);
+            remove_diesel_catalog(&path);
             open(Sqlite::at(&path))
         })) {
             Ok(worker) => worker,
@@ -290,12 +295,37 @@ pub fn block_on<F: Future>(f: F) -> F::Output {
     }
 }
 
-/// App Fair 1.0 kept its catalog in `catalog.db`, a schema this build does not read. The
-/// catalog is a copy of what the repositories publish, so it syncs again rather than migrating.
-fn remove_diesel_catalog(dir: &Path) {
-    for name in ["catalog.db", "catalog.db-wal", "catalog.db-shm"] {
-        let _ = std::fs::remove_file(dir.join(name));
+/// App Fair 1.0 kept its catalog in a Diesel-managed `catalog.db`, a schema this build does not
+/// read. The catalog is a copy of what the repositories publish, so it syncs again rather than
+/// migrating. This build's catalog has the same file name, so only a file carrying Diesel's
+/// migration table is removed; the current catalog, with its user-added repositories and install
+/// records, stays.
+fn remove_diesel_catalog(path: &Path) {
+    if !is_diesel_catalog(path) {
+        return;
     }
+    let name = path.as_os_str().to_owned();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = name.clone();
+        file.push(suffix);
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Whether `path` is an App Fair 1.0 catalog: Diesel's embedded migrations always create
+/// `__diesel_schema_migrations`, and nothing in this build does.
+fn is_diesel_catalog(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(mut conn) = Sqlite::at(path).open() else {
+        return false;
+    };
+    let probe = conn.query_one::<(i64,)>(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__diesel_schema_migrations'",
+        &[],
+    );
+    matches!(probe, Ok(Some(_)))
 }
 
 /// Open the catalog in `driver`, with the default catalog present.
@@ -334,9 +364,7 @@ const DEFAULT_FINGERPRINT: &str =
 
 /// One row's value, faulted in if it is not resident.
 fn row<M: Model>(db: &ModelContainer, id: impl Into<ModelId<M>>) -> Result<Option<M>, DbError> {
-    Ok(db
-        .try_get::<M>(id)?
-        .and_then(|e| e.with_value_untracked(|v| v.cloned())))
+    db.try_get_value::<M>(id)
 }
 
 // --- repositories --------------------------------------------------------------------------
@@ -344,20 +372,21 @@ fn row<M: Model>(db: &ModelContainer, id: impl Into<ModelId<M>>) -> Result<Optio
 /// The id of the catalog at `address`, adding it when it is new. A new catalog gets the highest
 /// priority, so a catalog added later wins over earlier ones for a package both list (#6).
 pub fn ensure_repo(db: &ModelContainer, address: &str) -> Result<u64, DbError> {
-    let repos = db.query::<Repo>().live().try_collect()?;
-    if let Some(r) = repos.iter().find(|r| r.address == address) {
-        return Ok(r.id);
+    if let Some(r) = db.find_by::<Repo>(Repo::address().eq(address.to_string()))? {
+        return Ok(r.key());
     }
-    let id = repos.iter().map(|r| r.id).max().unwrap_or(0) + 1;
-    db.insert(Repo {
-        id,
+    let top = db
+        .query::<Repo>()
+        .sort(Repo::priority().desc())
+        .try_first()?;
+    let id = db.insert_auto(Repo {
         address: address.to_string(),
         enabled: true,
-        priority: repos.iter().map(|r| r.priority).max().unwrap_or(0) + 1,
+        priority: top.map_or(0, |r| r.priority) + 1,
         ..Default::default()
-    });
+    })?;
     db.save()?;
-    Ok(id)
+    Ok(id.handle())
 }
 
 /// One catalog's row.
@@ -379,17 +408,16 @@ pub fn set_repo_fingerprint(
     fingerprint: &str,
 ) -> Result<(), DbError> {
     if let Some(r) = db.try_get::<Repo>(id)? {
-        r.fingerprint().write(fingerprint.to_string());
+        r.fingerprint().write_if_changed(fingerprint.to_string());
     }
     db.save()
 }
 
 /// Record which [`format`] a catalog's document is.
 pub fn set_repo_format(db: &ModelContainer, id: u64, format: &str) -> Result<(), DbError> {
-    if repo(db, id)?.is_some_and(|r| r.format != format)
-        && let Some(r) = db.try_get::<Repo>(id)?
+    if let Some(r) = db.try_get::<Repo>(id)?
+        && r.format().write_if_changed(format.to_string())
     {
-        r.format().write(format.to_string());
         db.save()?;
     }
     Ok(())
@@ -397,7 +425,7 @@ pub fn set_repo_format(db: &ModelContainer, id: u64, format: &str) -> Result<(),
 
 pub fn set_repo_enabled(db: &ModelContainer, id: u64, enabled: bool) -> Result<(), DbError> {
     if let Some(r) = db.try_get::<Repo>(id)? {
-        r.enabled().write(enabled);
+        r.enabled().write_if_changed(enabled);
     }
     db.save()
 }
@@ -410,38 +438,36 @@ pub fn delete_repo(db: &ModelContainer, id: u64) -> Result<(), DbError> {
 
 /// Every catalog, highest priority first, with how many apps each lists.
 pub fn repos(db: &ModelContainer) -> Result<Vec<RepoRow>, DbError> {
-    db.query::<Repo>()
+    let counts: HashMap<Option<u64>, usize> = db
+        .query::<App>()
+        .count_by(App::repo())?
+        .into_iter()
+        .map(|(repo, n)| (repo.id().map(|id| id.handle()), n))
+        .collect();
+    Ok(db
+        .query::<Repo>()
         .sort(Repo::priority().desc())
         .sort(Repo::id().asc())
-        .live()
         .try_collect()?
         .into_iter()
-        .map(|r| {
-            let app_count = db
-                .query::<App>()
-                .filter(App::repo().is(r.id))
-                .live_count()
-                .try_get()?;
-            Ok(RepoRow {
-                id: r.id,
-                address: r.address,
-                format: r.format,
-                name: r.name,
-                timestamp: r.timestamp,
-                enabled: r.enabled,
-                app_count: app_count as i64,
-                fingerprint: r.fingerprint,
-                priority: r.priority,
-            })
+        .map(|r| RepoRow {
+            app_count: counts.get(&Some(r.id)).copied().unwrap_or(0) as i64,
+            id: r.id,
+            address: r.address,
+            format: r.format,
+            name: r.name,
+            timestamp: r.timestamp,
+            enabled: r.enabled,
+            fingerprint: r.fingerprint,
+            priority: r.priority,
         })
-        .collect()
+        .collect())
 }
 
 /// Each catalog's address with its mirrors, primary first: the image loader's fallback map.
 pub fn mirror_map(db: &ModelContainer) -> Result<Vec<(String, Vec<String>)>, DbError> {
     Ok(db
         .query::<Repo>()
-        .live()
         .try_collect()?
         .into_iter()
         .map(|r| (r.address, r.mirrors))
@@ -457,14 +483,12 @@ pub fn record_install(
     repo: u64,
     installed_at: i64,
 ) -> Result<(), DbError> {
-    // Reinstalling replaces the record, so it is written as a fresh row.
-    db.delete::<Install>(pkg)?;
-    db.save()?;
-    db.insert(Install {
+    // Reinstalling replaces the record.
+    db.put(Install {
         pkg: pkg.to_string(),
         repo,
         installed_at,
-    });
+    })?;
     db.save()
 }
 
@@ -542,27 +566,17 @@ fn build_app(repo: u64, pkg: &str, package: &Package, locale: &str, rank: i64) -
     app
 }
 
-/// The `(last_updated, rank)` stamp of every app catalog `repo` holds, by package. Read as raw
-/// SQL, the import tier, so a catalog of thousands of apps is not faulted in to compare two
-/// numbers per row.
+/// The `(last_updated, rank)` stamp of every app catalog `repo` holds, by package. A projection,
+/// so a catalog of thousands of apps is not faulted in to compare two numbers per row.
 fn stamps(db: &ModelContainer, repo: u64) -> Result<HashMap<String, (i64, i64)>, DbError> {
-    db.try_with_connection(|conn| {
-        let mut out = HashMap::new();
-        conn.query(
-            "SELECT pkg, last_updated, rank FROM apps WHERE repo = ?",
-            &[Value::Int(repo as i64)],
-            &mut |row| {
-                if let (Ok(pkg), Ok(updated), Ok(rank)) = (
-                    row.get(0).as_text(),
-                    row.get(1).as_int(),
-                    row.get(2).as_int(),
-                ) {
-                    out.insert(pkg.to_string(), (updated, rank));
-                }
-            },
-        )?;
-        Ok(out)
-    })
+    Ok(db
+        .query::<App>()
+        .filter(App::repo().is(repo))
+        .select((App::pkg(), App::last_updated(), App::rank()))
+        .try_collect()?
+        .into_iter()
+        .map(|(pkg, updated, rank)| (pkg, (updated, rank)))
+        .collect())
 }
 
 /// What one catalog document contributes, whatever its format: the catalog's own name, change
@@ -730,19 +744,10 @@ fn replace_labels<M: Model>(
     labels: impl Iterator<Item = M>,
     id: impl Fn(&M) -> &String,
 ) -> Result<(), DbError> {
-    let existing: Vec<String> = db.try_with_connection(|conn| {
-        let mut out = Vec::new();
-        conn.query(
-            &format!("SELECT id FROM {} WHERE repo = ?", M::TABLE),
-            &[Value::Int(repo as i64)],
-            &mut |row| {
-                if let Ok(id) = row.get(0).as_text() {
-                    out.push(id.to_string());
-                }
-            },
-        )?;
-        Ok(out)
-    })?;
+    let existing: Vec<(String,)> = db.query_rows(
+        &format!("SELECT id FROM {} WHERE repo = ?", M::TABLE),
+        &[Value::Int(repo as i64)],
+    )?;
     let cache = db.cache::<M>();
     let mut kept = HashSet::new();
     for label in labels {
@@ -750,7 +755,7 @@ fn replace_labels<M: Model>(
         cache.depopulate(id(&label).as_str());
         db.insert(label);
     }
-    for gone in existing.iter().filter(|g| !kept.contains(*g)) {
+    for (gone,) in existing.iter().filter(|(g,)| !kept.contains(g)) {
         db.delete::<M>(gone.as_str())?;
     }
     Ok(())
@@ -815,11 +820,14 @@ pub fn search(db: &ModelContainer, s: &Search) -> Result<Vec<AppSummary>, DbErro
         ));
         params.extend(s.exclude_anti.iter().cloned().map(Value::Text));
     }
+    if s.sort == SortOrder::Name {
+        return search_by_name(db, s, &sql, &params);
+    }
     // Default browsing follows the catalog's rank, then recency; a search puts relevance first
-    // (exact name, name prefix, name match, summary match). Name is collated in Rust below and
-    // ordered by stored name here only so the window is stable.
+    // (exact name, name prefix, name match, summary match).
     sql.push_str(match s.sort {
         SortOrder::LastUpdated => " ORDER BY a.last_updated DESC",
+        // Returned above through search_by_name; listed so the match stays exhaustive.
         SortOrder::Name => " ORDER BY a.name",
         SortOrder::Default if q.is_empty() => " ORDER BY a.rank, a.last_updated DESC",
         SortOrder::Default => {
@@ -837,19 +845,45 @@ pub fn search(db: &ModelContainer, s: &Search) -> Result<Vec<AppSummary>, DbErro
         .query_raw::<App>(sql, params, &["apps", "repos"])
         .try_collect()?;
     let addresses = addresses(db)?;
-    let mut out: Vec<AppSummary> = apps.iter().map(|a| summary(a, &addresses)).collect();
-    if s.sort == SortOrder::Name {
-        // Bundled SQLite cannot collate for a locale, so the order comes from ICU4X here.
-        crate::collate::sort_by_name(&s.locale, &mut out, |a| a.name.as_str());
-    }
-    Ok(out)
+    Ok(apps.iter().map(|a| summary(a, &addresses)).collect())
+}
+
+/// [`search`] in [`SortOrder::Name`]: every match's name is collated for the locale before the
+/// window is cut. Bundled SQLite cannot collate for a locale, and its byte order would choose a
+/// different first [`SEARCH_LIMIT`] (lowercase and accented names sort after `Z` there), so the
+/// matching ids and names come back whole, ICU4X orders them, and only the window's rows load.
+fn search_by_name(
+    db: &ModelContainer,
+    s: &Search,
+    filter_sql: &str,
+    params: &[Value],
+) -> Result<Vec<AppSummary>, DbError> {
+    let sql = filter_sql.replacen("SELECT a.id", "SELECT a.id, a.name", 1);
+    let mut named: Vec<(String, String)> = db.query_rows(&sql, params)?;
+    // A stable tie-break before the collation's stable sort: equal names keep id order.
+    named.sort_by(|a, b| a.0.cmp(&b.0));
+    crate::collate::sort_by_name(&s.locale, &mut named, |(_, name)| name.as_str());
+    named.truncate(SEARCH_LIMIT);
+    let ids: Vec<String> = named.into_iter().map(|(id, _)| id).collect();
+    let mut by_id: HashMap<String, App> = db
+        .query::<App>()
+        .filter(App::id().is_in(ids.iter().cloned()))
+        .try_collect()?
+        .into_iter()
+        .map(|a| (a.id.clone(), a))
+        .collect();
+    let addresses = addresses(db)?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| by_id.remove(id))
+        .map(|a| summary(&a, &addresses))
+        .collect())
 }
 
 /// Each catalog's base address, by id.
 fn addresses(db: &ModelContainer) -> Result<HashMap<u64, String>, DbError> {
     Ok(db
         .query::<Repo>()
-        .live()
         .try_collect()?
         .into_iter()
         .map(|r| (r.id, r.address))
@@ -875,7 +909,6 @@ pub fn summary_by_pkg(db: &ModelContainer, pkg: &str) -> Result<Option<AppSummar
     let repos: HashMap<u64, Repo> = db
         .query::<Repo>()
         .filter(Repo::enabled().eq(true))
-        .live()
         .try_collect()?
         .into_iter()
         .map(|r| (r.id, r))
@@ -883,7 +916,6 @@ pub fn summary_by_pkg(db: &ModelContainer, pkg: &str) -> Result<Option<AppSummar
     let best = db
         .query::<App>()
         .filter(App::pkg().eq(pkg.to_string()))
-        .live()
         .try_collect()?
         .into_iter()
         .filter_map(|a| Some((repos.get(&a.repo_id())?.priority, a)))
@@ -899,7 +931,6 @@ pub fn categories(db: &ModelContainer) -> Result<Vec<Category>, DbError> {
         .query::<CategoryLabel>()
         .filter(CategoryLabel::repo().any(Repo::enabled().eq(true)))
         .sort(CategoryLabel::name().asc())
-        .live()
         .try_collect()?
         .into_iter()
         .filter(|c| seen.insert(c.key.clone()))
@@ -986,61 +1017,45 @@ pub fn packages_for_items(
         return Ok(out);
     }
     let marks = vec!["?"; items.len()].join(", ");
-    db.try_with_connection(|conn| {
-        conn.query(
-            &format!(
-                "SELECT a.apple_item_id, a.pkg FROM apps a JOIN repos r ON r.id = a.repo \
-                 WHERE r.enabled = 1 AND a.apple_item_id IN ({marks}) \
-                 ORDER BY r.priority"
-            ),
-            &items
-                .iter()
-                .map(|i| Value::Int(*i as i64))
-                .collect::<Vec<_>>(),
-            &mut |row| {
-                if let (Ok(item), Ok(pkg)) = (row.get(0).as_int(), row.get(1).as_text()) {
-                    // Ordered by priority, so the highest-priority catalog's listing wins.
-                    out.insert(item as u64, pkg.to_string());
-                }
-            },
-        )?;
-        Ok(())
-    })?;
+    let rows: Vec<(u64, String)> = db.query_rows(
+        &format!(
+            "SELECT a.apple_item_id, a.pkg FROM apps a JOIN repos r ON r.id = a.repo \
+             WHERE r.enabled = 1 AND a.apple_item_id IN ({marks}) \
+             ORDER BY r.priority"
+        ),
+        &items
+            .iter()
+            .map(|i| Value::Int(*i as i64))
+            .collect::<Vec<_>>(),
+    )?;
+    // Ordered by priority, so the highest-priority catalog's listing wins.
+    out.extend(rows);
     Ok(out)
 }
 
 /// Every installable marketplace app in the enabled catalogs, the highest-priority catalog's
 /// listing for each: what the marketplace extension offers the system for automatic updates.
 pub fn marketplace_apps(db: &ModelContainer) -> Result<Vec<AppDetail>, DbError> {
-    let keys: Vec<(u64, String)> = db.try_with_connection(|conn| {
-        let mut best: HashMap<u64, (i64, u64, String)> = HashMap::new();
-        conn.query(
-            "SELECT a.apple_item_id, r.priority, a.repo, a.pkg FROM apps a \
-             JOIN repos r ON r.id = a.repo WHERE r.enabled = 1 AND a.apple_item_id > 0",
-            &[],
-            &mut |row| {
-                if let (Ok(item), Ok(priority), Ok(repo), Ok(pkg)) = (
-                    row.get(0).as_int(),
-                    row.get(1).as_int(),
-                    row.get(2).as_int(),
-                    row.get(3).as_text(),
-                ) {
-                    let entry = (priority, repo as u64, pkg.to_string());
-                    best.entry(item as u64)
-                        .and_modify(|e| {
-                            if entry.0 > e.0 {
-                                *e = entry.clone();
-                            }
-                        })
-                        .or_insert(entry);
+    let rows: Vec<(u64, i64, u64, String)> = db.query_rows(
+        "SELECT a.apple_item_id, r.priority, a.repo, a.pkg FROM apps a \
+         JOIN repos r ON r.id = a.repo WHERE r.enabled = 1 AND a.apple_item_id > 0",
+        &[],
+    )?;
+    let mut best: HashMap<u64, (i64, u64, String)> = HashMap::new();
+    for (item, priority, repo, pkg) in rows {
+        let entry = (priority, repo, pkg);
+        best.entry(item)
+            .and_modify(|e| {
+                if entry.0 > e.0 {
+                    *e = entry.clone();
                 }
-            },
-        )?;
-        Ok(best
-            .into_values()
-            .map(|(_, repo, pkg)| (repo, pkg))
-            .collect())
-    })?;
+            })
+            .or_insert(entry);
+    }
+    let keys: Vec<(u64, String)> = best
+        .into_values()
+        .map(|(_, repo, pkg)| (repo, pkg))
+        .collect();
     let mut out = Vec::new();
     for (repo, pkg) in keys {
         out.extend(detail(db, repo, &pkg)?);
@@ -1052,6 +1067,7 @@ pub fn marketplace_apps(db: &ModelContainer) -> Result<Vec<AppDetail>, DbError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use day_persistence::SqliteConnection;
 
     // A small F-Droid-compatible catalog and a diff onto it, to exercise the store and the
     // incremental update with no network.
@@ -1062,6 +1078,99 @@ mod tests {
 
     fn memory() -> ModelContainer {
         open(Sqlite::memory()).expect("in-memory catalog")
+    }
+
+    /// A fresh directory under the system temp dir, removed by the caller.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("appfair-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn current_catalog_survives_reopen() {
+        let dir = scratch_dir("reopen");
+        let path = dir.join(FILE);
+        let id = {
+            let db = open(Sqlite::at(&path)).unwrap();
+            let id = ensure_repo(&db, ADDR).unwrap();
+            db.save().unwrap();
+            id
+        };
+        remove_diesel_catalog(&path);
+        let db = open(Sqlite::at(&path)).unwrap();
+        assert_eq!(
+            repo(&db, id).unwrap().map(|r| r.address),
+            Some(ADDR.to_string()),
+            "a user-added catalog must survive a relaunch"
+        );
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removed_catalog_id_is_not_reused() {
+        let db = memory();
+        let first = ensure_repo(&db, ADDR).unwrap();
+        record_install(&db, "org.example.app", first, 0).unwrap();
+        delete_repo(&db, first).unwrap();
+        let next = ensure_repo(&db, "https://other.example/repo").unwrap();
+        assert_ne!(
+            next, first,
+            "an install record still names the removed catalog's id"
+        );
+        assert!(next > first);
+    }
+
+    #[test]
+    fn name_sort_collates_before_the_window() {
+        let db = memory();
+        let repo = ensure_repo(&db, ADDR).unwrap();
+        // Byte order puts every uppercase name before a lowercase one, so a window cut in SQL
+        // would drop "alpha" from a catalog larger than the window.
+        for i in 0..SEARCH_LIMIT {
+            let pkg = format!("org.example.b{i:04}");
+            db.insert(App {
+                id: app_key(repo, &pkg),
+                repo: One::to(repo),
+                name: format!("Beta {i:04}"),
+                pkg,
+                ..Default::default()
+            });
+        }
+        db.insert(App {
+            id: app_key(repo, "org.example.alpha"),
+            repo: One::to(repo),
+            name: "alpha".into(),
+            pkg: "org.example.alpha".into(),
+            ..Default::default()
+        });
+        db.save().unwrap();
+        let apps = browse(&db, |s| {
+            s.sort = SortOrder::Name;
+            s.repo = Some(repo);
+        });
+        assert_eq!(apps.len(), SEARCH_LIMIT);
+        assert_eq!(apps[0].name, "alpha");
+        assert_eq!(apps[1].name, "Beta 0000");
+    }
+
+    #[test]
+    fn diesel_catalog_is_removed() {
+        let dir = scratch_dir("diesel");
+        let path = dir.join(FILE);
+        {
+            let mut conn = Sqlite::at(&path).open().unwrap();
+            conn.execute_batch(
+                "CREATE TABLE __diesel_schema_migrations (version TEXT PRIMARY KEY NOT NULL);
+                 CREATE TABLE repos (id INTEGER PRIMARY KEY, address TEXT NOT NULL);",
+            )
+            .unwrap();
+        }
+        remove_diesel_catalog(&path);
+        assert!(!path.exists(), "an App Fair 1.0 catalog is replaced");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn setup(locale: &str) -> (ModelContainer, u64) {
@@ -1188,6 +1297,24 @@ mod tests {
         assert!(browse(&db, |_| {}).iter().all(|a| a.repo_id == first));
         assert!(repos(&db).unwrap().iter().all(|r| r.id != second));
         assert!(detail(&db, second, "com.example.alpha").unwrap().is_none());
+    }
+
+    #[test]
+    fn each_catalog_counts_only_its_own_apps() {
+        let (db, first) = setup("en-US");
+        let index: IndexV2 = serde_json::from_str(BASE).unwrap();
+        let second = ensure_repo(&db, "https://second.example/repo").unwrap();
+        upsert_index(&db, second, &index, "en-US", false).unwrap();
+        let empty = ensure_repo(&db, "https://empty.example/repo").unwrap();
+
+        let counts: HashMap<u64, i64> = repos(&db)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.id, r.app_count))
+            .collect();
+        assert_eq!(counts[&first], 2);
+        assert_eq!(counts[&second], 2);
+        assert_eq!(counts[&empty], 0, "a catalog with no apps counts zero");
     }
 
     #[test]

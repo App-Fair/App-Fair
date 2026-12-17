@@ -2,6 +2,7 @@
 name = "app-fair"
 version = "1.0.2"
 edition = "2024"
+rust-version.workspace = true
 description = "An open app store for F-Droid-compatible catalogs."
 # Generates typed `res::` constants from `resource/` (see build.rs).
 build = "build.rs"
@@ -30,6 +31,8 @@ crate-type = ["rlib"]
 day = { package = "day-app", version = "0.*", features = ["model"] }
 # Settings and About: native settings pages over typed preferences (src/settings.rs).
 day-piece-settings = "0.*"
+# The App Fair group every App Fair app carries in its settings.
+day-piece-appfair = "0.*"
 # The on-device catalog: typed models over bundled SQLite, owned by one database worker so
 # catalog imports and queries never run on the UI thread (src/catalog.rs).
 day-persistence = "0.*"
@@ -80,6 +83,10 @@ workspace = true
 # The MarketplaceKit bridge the iOS build installs apps through, and the reference signer for the
 # install verification tokens App Fair's marketplace server issues (docs/marketplace-server.md).
 members = ["marketplace", "marketplace-token"]
+
+[workspace.package]
+# The published Day framework and the App Fair settings piece require Rust 1.100.
+rust-version = "1.100"
 
 # Lint policy: Clippy's default lints plus a short list that catches defects rather than style.
 # The project's CI treats every warning as an error (`cargo clippy --all-targets -- -D warnings`),

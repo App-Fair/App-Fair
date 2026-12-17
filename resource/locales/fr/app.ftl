@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: CC-BY-SA-4.0
+
 # App Fair — chaînes d'interface en français. Voir locales/en/app.ftl pour les clés de référence.
 
 app_title = App Fair
@@ -68,7 +70,6 @@ incompatible_title = { $name } n'est pas compatible
 incompatible_body = Cette appli nécessite Android { $need }. Votre appareil utilise Android { $have }, elle ne peut donc pas être installée.
 compatible_needs_ios = Nécessite iOS { $release } ou un matériel absent de cet appareil
 incompatible_body_ios = Cette appli nécessite iOS { $need } ou une version ultérieure, ou un matériel que cet appareil n'a pas, elle ne peut donc pas être installée ici.
-market_region = Apple n'autorise pas les boutiques d'applis alternatives dans votre région : App Fair ne peut donc pas installer d'applis sur cet appareil.
 section_screenshots = Captures d'écran
 section_whats_new = Nouveautés
 section_permissions = Autorisations

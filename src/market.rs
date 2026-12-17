@@ -29,7 +29,7 @@ use crate::model::AppDetail;
 use crate::state::{self, InstallPhase, InstallUi};
 use crate::util::POISONED;
 
-pub use mk::{InstalledVersion, Status};
+pub use mk::InstalledVersion;
 
 /// Whether this build installs through the iOS marketplace.
 pub fn enabled() -> bool {
@@ -82,7 +82,6 @@ static ACCOUNT: OnceLock<String> = OnceLock::new();
 pub struct Library {
     /// The system's apps from this marketplace, by Apple item id.
     pub apps: HashMap<u64, mk::LibraryApp>,
-    pub status: Option<Status>,
     /// Bumps on every change, so a page can key on it cheaply.
     pub generation: u64,
 }
@@ -164,13 +163,14 @@ struct InFlight {
     /// Each app's installed version id when the tap came, so an update that stops on the old
     /// version reads as stopped rather than finished.
     prior: HashMap<u64, Option<u64>>,
+    /// Ignore a previous attempt's error until it changes, clears or a new install starts.
+    prior_errors: HashMap<u64, String>,
     failed: Option<String>,
 }
 
 static IN_FLIGHT: Mutex<Option<InFlight>> = Mutex::new(None);
 
-/// Connect to MarketplaceKit: configure the bridge, resolve the account, read the device's
-/// marketplace status, and start following the library. Called once from `root()` on iOS.
+/// Configure MarketplaceKit, resolve the account and follow the library once at startup.
 pub fn start() {
     if !enabled() {
         return;
@@ -190,12 +190,6 @@ pub fn start() {
                 catalog_changed();
             }
             Err(e) => error!("marketplace: no account id: {e:?}"),
-        }
-    });
-    day::task(async {
-        match mk::status().await {
-            Ok(status) => publish(|l| l.status = Some(status)),
-            Err(e) => warn!("marketplace: status: {e:?}"),
         }
     });
     if let Err(e) = mk::observe(handle) {
@@ -234,24 +228,23 @@ fn handle(event: mk::Event) {
             }
         }
         mk::Event::Confirming { ids } => {
-            let prior = LATEST
-                .lock()
-                .expect(POISONED)
-                .as_ref()
-                .map(|l| {
-                    ids.iter()
-                        .map(|id| {
-                            let installed = l.apps.get(id).and_then(|a| a.installed.as_ref());
-                            (*id, installed.map(|v| v.apple_version_id))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            *IN_FLIGHT.lock().expect(POISONED) = Some(InFlight {
+            let mut flight = InFlight {
                 items: ids.clone(),
-                prior,
                 ..Default::default()
-            });
+            };
+            if let Some(library) = LATEST.lock().expect(POISONED).as_ref() {
+                for id in &ids {
+                    if let Some(app) = library.apps.get(id) {
+                        flight
+                            .prior
+                            .insert(*id, app.installed.as_ref().map(|v| v.apple_version_id));
+                        if let Some(error) = &app.error {
+                            flight.prior_errors.insert(*id, error.clone());
+                        }
+                    }
+                }
+            }
+            *IN_FLIGHT.lock().expect(POISONED) = Some(flight);
             sheet(&ids, InstallPhase::Authorizing, 0.0, 0, 0);
         }
         mk::Event::Confirmed { ids } => {
@@ -312,6 +305,9 @@ fn advance(flight: &mut InFlight, apps: &[mk::LibraryApp]) -> (Step, Vec<u64>) {
             }
             continue;
         };
+        if app.error.is_none() || app.installing || app.updating {
+            flight.prior_errors.remove(&item);
+        }
         if app.installing || app.updating {
             flight.started.insert(item);
             if current.is_none()
@@ -319,15 +315,19 @@ fn advance(flight: &mut InFlight, apps: &[mk::LibraryApp]) -> (Step, Vec<u64>) {
             {
                 current = Some((item, p));
             }
+        } else if !settled
+            && let Some(error) = &app.error
+            && flight.prior_errors.get(&item) != Some(error)
+        {
+            // MarketplaceKit can reject an installation before the first progress snapshot.
+            failed = Some(error.clone());
         } else if flight.started.contains(&item) && !settled {
             let prior = flight.prior.get(&item).copied().flatten();
             let new_version = app
                 .installed
                 .as_ref()
                 .is_some_and(|v| prior != Some(v.apple_version_id));
-            if let Some(e) = &app.error {
-                failed = Some(e.clone());
-            } else if new_version {
+            if new_version {
                 flight.done.insert(item);
                 finished.push(item);
             } else {
@@ -711,6 +711,42 @@ mod tests {
             }
         );
         assert_eq!(done, vec![1]);
+    }
+
+    #[test]
+    fn marketplace_rejection_can_arrive_before_download_progress() {
+        let mut f = flight(&[1], &[(1, None)]);
+        let (step, done) = advance(&mut f, &[app(1, None, false, Some("rejected"))]);
+        assert_eq!(
+            step,
+            Step::Ended {
+                items: vec![1],
+                phase: InstallPhase::Failed("rejected".into())
+            }
+        );
+        assert!(done.is_empty());
+    }
+
+    #[test]
+    fn a_retry_ignores_the_old_error_until_it_clears() {
+        let mut f = flight(&[1], &[(1, Some(10))]);
+        f.prior_errors.insert(1, "denied".into());
+        let denied = app(1, Some(10), false, Some("denied"));
+        assert_eq!(
+            advance(&mut f, std::slice::from_ref(&denied)).0,
+            Step::Waiting
+        );
+        assert_eq!(
+            advance(&mut f, &[app(1, Some(10), false, None)]).0,
+            Step::Waiting
+        );
+        assert_matches!(
+            advance(&mut f, &[denied]).0,
+            Step::Ended {
+                phase: InstallPhase::Failed(_),
+                ..
+            }
+        );
     }
 
     #[test]

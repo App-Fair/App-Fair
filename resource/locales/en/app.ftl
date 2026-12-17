@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: CC-BY-SA-4.0
+
 # App Fair — UI strings (https://daybrite.dev/docs/localization). Add a locale with
 # `day localize add <locale>`, which writes a sibling folder such as locales/fr/app.ftl.
 
@@ -69,7 +71,6 @@ incompatible_title = { $name } isn't compatible
 incompatible_body = This app needs Android { $need }. Your device runs Android { $have }, so it can't be installed.
 compatible_needs_ios = Needs iOS { $release } or hardware this device lacks
 incompatible_body_ios = This app needs iOS { $need } or later, or hardware this device doesn't have, so it can't be installed here.
-market_region = Apple doesn't allow alternative app marketplaces in your region, so App Fair can't install apps on this device.
 section_screenshots = Screenshots
 section_whats_new = What's new
 section_permissions = Permissions

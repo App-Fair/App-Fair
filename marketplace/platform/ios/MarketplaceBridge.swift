@@ -567,13 +567,15 @@ struct AppFairActionButtonView: UIViewRepresentable {
         #else
         guard let button = spec.makeButton() else { return container }
         #endif
+        // ActionButton.size sizes the artwork. Give the control the full Day frame
+        // for hit testing, since upper bounds alone allow a zero-sized control.
         button.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(button)
         NSLayoutConstraint.activate([
             button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            button.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor),
-            button.heightAnchor.constraint(lessThanOrEqualTo: container.heightAnchor),
+            button.widthAnchor.constraint(equalTo: container.widthAnchor),
+            button.heightAnchor.constraint(equalTo: container.heightAnchor),
         ])
         return container
     }
