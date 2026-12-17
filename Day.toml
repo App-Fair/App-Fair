@@ -5,7 +5,7 @@ schema = 1
 [app]
 id = "org.appfair.AppFair"
 title = "App Fair"
-build = 4
+build = 5
 targets = ["android-material", "ios-uikit"]
 
 # The window's geometry in points (https://daybrite.dev/docs/reference/size-classes): the size a
