@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sign the Day release artifact for App Store Connect, including its ExtensionKit target."""
 import base64
+from contextlib import contextmanager
 import datetime
 import hashlib
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -27,9 +29,52 @@ def check(condition, message):
 
 def run(*args):
     # Do not include command lines (keychain passwords) in exceptions.
-    result = subprocess.run(args, stdout=subprocess.PIPE)
-    check(result.returncode == 0, f"{args[0]} failed ({result.returncode})")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("DAY_APPLE_") and not k.endswith("_PROFILE_B64")}
+    result = subprocess.run(args, stdout=subprocess.PIPE, env=env)
+    operation = f"security {args[1]}" if args[0] == "security" else args[0]
+    check(result.returncode == 0, f"{operation} failed ({result.returncode})")
     return result.stdout
+
+
+@contextmanager
+def signing_identity(directory):
+    # Keep the keychain and certificate outside the extracted IPA. security prints
+    # quoted paths, including paths with spaces. Preserve the runner's search order.
+    keychain = directory.resolve() / "signing.keychain-db"
+    original = shlex.split(run("security", "list-keychains", "-d", "user").decode())
+    password = secrets.token_hex(24)
+    run("security", "create-keychain", "-p", password, keychain)
+    try:
+        run("security", "set-keychain-settings", "-lut", "3600", keychain)
+        run("security", "unlock-keychain", "-p", password, keychain)
+        p12 = directory / "signer.p12"
+        try:
+            p12.write_bytes(base64.b64decode(os.environ["DAY_APPLE_CERT_P12"], validate=True))
+            run("security", "import", p12, "-k", keychain, "-P", os.environ["DAY_APPLE_CERT_PASSWORD"],
+                "-T", "/usr/bin/codesign", "-f", "pkcs12", "-x")
+        finally:
+            p12.unlink(missing_ok=True)
+        run("security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:", "-s", "-k",
+            password, keychain)
+
+        # Match the shared publisher's keychain setup. An identity found by querying
+        # one keychain directly may still be invisible to the normal signing tools.
+        run("security", "list-keychains", "-d", "user", "-s", keychain, *original)
+        find = ("security", "find-identity", "-v", "-p", "codesigning")
+        identities = run(*find, keychain).decode()
+        matches = re.findall(r'([A-F0-9]{40}) "(?:Apple Distribution|iPhone Distribution):[^"]*\('
+                             + TEAM + r'\)"', identities)
+        check(len(matches) == 1, f"Expected one valid App Fair distribution identity, found {len(matches)}")
+        identity = matches[0]
+        check(identity in run(*find).decode().split(),
+              "Imported distribution identity is missing from the user keychain search list")
+        yield identity
+    finally:
+        try:
+            run("security", "list-keychains", "-d", "user", "-s", *original)
+        finally:
+            run("security", "delete-keychain", keychain)
 
 
 def unpack(ipa, root, tag):
@@ -88,20 +133,10 @@ def sign(ipa, output, tag):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         app, extension, build = unpack(ipa, root, tag)
-        p12 = root / "signer.p12"
-        p12.write_bytes(base64.b64decode(os.environ["DAY_APPLE_CERT_P12"], validate=True))
-        keychain = root / "signing.keychain-db"
-        password = secrets.token_hex(24)
-        run("security", "create-keychain", "-p", password, keychain)
-        try:
-            run("security", "unlock-keychain", "-p", password, keychain)
-            run("security", "import", p12, "-k", keychain, "-P", os.environ["DAY_APPLE_CERT_PASSWORD"],
-                "-T", "/usr/bin/codesign")
-            run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, keychain)
-            identities = run("security", "find-identity", "-v", "-p", "codesigning", keychain).decode()
-            identity, = re.findall(r'([A-F0-9]{40}) "(?:Apple Distribution|iPhone Distribution):[^"]*\(' + TEAM + r'\)"', identities)
-            command = ["codesign", "--force", "--sign", identity, "--keychain", keychain, "--timestamp=none"]
+        with tempfile.TemporaryDirectory() as keys, signing_identity(Path(keys)) as identity:
+            command = ["codesign", "--force", "--sign", identity, "--generate-entitlement-der", "--timestamp=none"]
             for bundle, variable in [(extension, "MARKETPLACE_EXTENSION_PROFILE_B64"), (app, "DAY_IOS_PROFILE_B64")]:
+                print(f"Signing {bundle.name} using verified App Fair distribution identity", flush=True)
                 ent, expected = provision(bundle, variable, identity, root)
                 for pattern in ("*.dylib", "*.framework"):
                     for library in (bundle / "Frameworks").glob(pattern):
@@ -109,17 +144,16 @@ def sign(ipa, output, tag):
                 run(*command, "--entitlements", ent, bundle)
                 # Recent SDKs emit DER-only entitlements. Ask Security.framework to
                 # evaluate them instead of assuming codesign can extract XML.
-                rules = [f'entitlement["application-identifier"] = "{expected["application-identifier"]}"',
+                rules = [f'certificate leaf = H"{identity}"',
+                         f'entitlement["application-identifier"] = "{expected["application-identifier"]}"',
                          f'entitlement["{GROUP}"] = "group.{APP}"', '!entitlement["get-task-allow"]']
                 if bundle == app:
                     rules.append(f'entitlement["{MARKET}"]')
                 run("codesign", "--verify", "--strict", "-R", "=" + " and ".join(rules), bundle)
-            run("codesign", "--verify", "--strict", "--deep", app)
-            run("ditto", "-ck", "--norsrc", "--keepParent", app.parent, output)
-            output.with_suffix(".json").write_text(json.dumps({"version": tag[1:], "build": build}))
-            print(f"Signed {APP} {tag} ({build}) with MarketplaceExtension")
-        finally:
-            run("security", "delete-keychain", keychain)
+        run("codesign", "--verify", "--strict", "--deep", app)
+        run("ditto", "-ck", "--norsrc", "--keepParent", app.parent, output)
+        output.with_suffix(".json").write_text(json.dumps({"version": tag[1:], "build": build}))
+        print(f"Signed {APP} {tag} ({build}) with MarketplaceExtension")
 
 
 if __name__ == "__main__":

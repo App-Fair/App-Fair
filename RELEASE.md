@@ -8,6 +8,14 @@ build number and package version together. The existing v1.0.2 tag already uses 
 The job checks both targets against the tag and signs the MarketplaceKit extension before the
 host app. It reads the unsigned IPA and screenshots from the same workflow run.
 
+Day-Showcase and App Fair both build with `dayapp.yml`. Day 0.8.4 supports
+`day sign apply --extension-profile MarketplaceExtension=<file>`, but the shared iOS signing
+action passes only the host profile. App Fair's tag-restricted job supplies the second profile
+and checks the App Group on both targets and the marketplace entitlement on the host. Like
+the shared signer, it registers an ephemeral keychain before signing. It checks that the
+imported identity is visible in the normal search list and verifies the leaf certificate
+on both signatures before restoring the original list.
+
 Apple’s [notarization review](https://developer.apple.com/help/app-store-connect/managing-alternative-distribution/submit-for-notarization/)
 uses the iOS marketplace record `6480579814`, bundle `org.appfair.AppFair`. The first release
 can rename the empty 0.0.1 draft. Each new version sets `NOTARIZATION` and `AFTER_APPROVAL`.
@@ -35,6 +43,25 @@ create these tags. The signing step reads `DAY_APPLE_CERT_P12`, `DAY_APPLE_CERT_
 `DAY_IOS_PROFILE_B64` and `MARKETPLACE_EXTENSION_PROFILE_B64`. The submission step reads
 `DAY_ASC_KEY_ID`, `DAY_ASC_ISSUER` and `DAY_ASC_KEY_B64`. Renew the certificate and both
 profiles before 2027-09-07. Verify changes with `node --test .github/ios/submit.test.mjs`.
+Run the keychain regression tests with `python3 -m unittest discover -s .github/ios -v`.
+
+### Recovering a release after a signing failure
+
+A GitHub rerun checks out the original tag's signing script. For a correction made after
+tagging, use the reviewed signer with the original run's `dist-ios-uikit` artifact in a
+private temporary directory on a trusted Mac. Verify the artifact against the release digest,
+the app and extension versions against the tag, and the build number against the tagged
+`Day.toml`. Supply the four signing secrets only for the signing step. The signer writes
+`signed.ipa` and `signed.json` together. Verify both bundles before submitting.
+
+Check the existing version, review type and builds in App Store Connect first. The submission
+script can reuse an existing matching build, so verify its provenance before proceeding.
+For an authorized submission, run the reviewed `submit.mjs` from the private directory with the
+original `GITHUB_REF_NAME` and the three App Store Connect credentials. Provide the original
+screenshot artifacts under `shots/` for any missing display sizes. This step uploads and
+submits for review. The normal Day `ios release` lane does not enforce the per-version
+`NOTARIZATION` choice. If issuing a new tag instead, reconcile any earlier editable draft
+first. The script only renames the original `0.0.1` placeholder automatically.
 
 ## Android release and Google Play review notes
 
