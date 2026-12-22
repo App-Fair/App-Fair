@@ -14,8 +14,8 @@
     <path d="M89.6 224.93 Q135.12 246.34 180.64 224.93 L207.64 278.63 Q135.12 315.23 62.6 278.63 Z" fill="black"/>
   </mask>
   <g id="appfair-car" stroke="#80c8ff">
-    <rect x="-17" y="-17" width="34" height="34" rx="5.65" fill="#ffffff" stroke-width="2" paint-order="stroke"/>
-    <rect x="-6" y="-6" width="12" height="12" fill="#0091ff" stroke-width="1"/>
+    <rect x="-17.5" y="-17.5" width="35" height="35" rx="12" fill="#ffffff" stroke-width="1.8" paint-order="stroke"/>
+    <rect x="-6.5" y="-6.5" width="13" height="13" rx="5" fill="#0091ff" stroke-width="1" paint-order="stroke"/>
   </g>
 </defs>
 <g id="day:background">
@@ -24,23 +24,23 @@
 </g>
 <g id="day:foreground">
   <g transform="translate(45 45)">
-    <circle cx="135.12" cy="135.2" r="120" fill="none" stroke="#33a7ff" stroke-width="1.2" />
-    <g mask="url(#appfair-gate)">
-      <g transform="translate(135.12 135.2)">
-        <g transform="translate(120 0)"><use href="#appfair-car"/></g>
-        <g transform="rotate(45) translate(120 0) rotate(-45)"><use href="#appfair-car"/></g>
-        <g transform="rotate(90) translate(120 0) rotate(-90)"><use href="#appfair-car"/></g>
-        <g transform="rotate(135) translate(120 0) rotate(-135)"><use href="#appfair-car"/></g>
-        <g transform="rotate(180) translate(120 0) rotate(-180)"><use href="#appfair-car"/></g>
-        <g transform="rotate(225) translate(120 0) rotate(-225)"><use href="#appfair-car"/></g>
-        <g transform="rotate(270) translate(120 0) rotate(-270)"><use href="#appfair-car"/></g>
-        <g transform="rotate(315) translate(120 0) rotate(-315)"><use href="#appfair-car"/></g>
-      </g>
-    </g>
+    <circle cx="135.12" cy="135.2" r="118.5" fill="none" stroke="#33a7ff" stroke-width="1.2" />
     <g fill="#80c8ff" stroke="#80c8ff" stroke-width="3.6" stroke-linejoin="round">
       <use href="#appfair-rim"/>
       <use href="#appfair-bottom-arc"/>
       <use href="#appfair-bottom-fill"/>
+    </g>
+    <g mask="url(#appfair-gate)">
+      <g transform="translate(135.12 135.2)">
+        <g transform="translate(118.5 0)"><use href="#appfair-car"/></g>
+        <g transform="rotate(45) translate(118.5 0) rotate(-45)"><use href="#appfair-car"/></g>
+        <g transform="rotate(90) translate(118.5 0) rotate(-90)"><use href="#appfair-car"/></g>
+        <g transform="rotate(135) translate(118.5 0) rotate(-135)"><use href="#appfair-car"/></g>
+        <g transform="rotate(180) translate(118.5 0) rotate(-180)"><use href="#appfair-car"/></g>
+        <g transform="rotate(225) translate(118.5 0) rotate(-225)"><use href="#appfair-car"/></g>
+        <g transform="rotate(270) translate(118.5 0) rotate(-270)"><use href="#appfair-car"/></g>
+        <g transform="rotate(315) translate(118.5 0) rotate(-315)"><use href="#appfair-car"/></g>
+      </g>
     </g>
     <use href="#appfair-rim" fill="#ffffff" />
     <use href="#appfair-bottom-arc" fill="#ffffff" />

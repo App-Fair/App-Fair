@@ -200,10 +200,12 @@ pub fn updates_page(path: Signal<Vec<Nav>>) -> impl Piece {
 }
 
 fn update_row(slot: ItemSlot<Installed, String>) -> impl Piece {
+    // The name beside it already identifies the app, so the icon stays out of the spoken row.
     let icon = crate::icons::row_icon(move || slot.field(|i| i.app.icon_url()))
         .rounded(10.0)
         .content_mode(ContentMode::Fit)
         .placeholder_color(PLACEHOLDER)
+        .a11y(|a| a.decorative())
         .frame(48.0, 48.0);
 
     // Right column: an accent "Update →" line when a newer version exists, else "Up to date".

@@ -25,11 +25,14 @@ search_placeholder = Search apps
 all_catalogs = All Catalogs
 all_categories = All Categories
 catalog_option = { $name } ({ $count })
+catalog_picker_label = Catalog
+category_picker_label = Category
 
 # Sort order drop-down
 sort_default = Default
 sort_last_updated = Last Updated
 sort_name = Name
+sort_picker_label = Sort by
 
 # Sync status line
 sync_checking = Checking for updates…
@@ -72,6 +75,7 @@ incompatible_body = This app needs Android { $need }. Your device runs Android {
 compatible_needs_ios = Needs iOS { $release } or hardware this device lacks
 incompatible_body_ios = This app needs iOS { $need } or later, or hardware this device doesn't have, so it can't be installed here.
 section_screenshots = Screenshots
+screenshot_label = Screenshot { $index } of { $count }
 section_whats_new = What's new
 section_permissions = Permissions
 section_antifeatures = Anti-features
@@ -112,6 +116,7 @@ clear_cache_title = Clear image cache
 clear_cache_blurb = Remove cached icons and screenshots.
 clear_cache_done = Cleared.
 btn_remove = Remove
+repo_remove_label = Remove { $name }
 settings_hide = Hide apps with…
 settings_storage = Storage
 settings_hide_blurb = Leave out apps that declare these anti-features when you browse and search.
@@ -135,6 +140,7 @@ af_nosourcesince = No source since
 add_title = Add a catalog
 add_blurb = Enter the address of an App Index (appindex.json), an AltStore source, or an F-Droid repository (with its ?fingerprint=), or pick a known repository.
 add_placeholder = https://example.org/appindex.json
+add_url_label = Catalog address
 add_error_insecure = Catalog URLs must use https:// (or a .onion address).
 btn_add_catalog = Add catalog
 add_known = Known repositories

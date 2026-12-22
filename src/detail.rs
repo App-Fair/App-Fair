@@ -173,7 +173,8 @@ fn market_compatibility(app: &AppDetail, met: bool) -> Option<AnyPiece> {
     };
     Some(
         row((
-            vector(icon).tint(color).frame(20.0, 20.0),
+            // The label beside it says the same in words.
+            vector(icon).tint(color).frame(20.0, 20.0).decorative(),
             label(text)
                 .font(Font::Footnote)
                 .color(color)
@@ -230,9 +231,11 @@ fn market_manage_body(app: &AppDetail, source: Option<String>) -> Option<impl Pi
 
 fn header(app: &AppDetail, button: AnyPiece) -> impl Piece {
     let icon: AnyPiece = match app.icon_url() {
+        // The name beside it identifies the app; the icon adds nothing spoken.
         Some(url) => async_image(icons::image_signal(&url))
             .rounded(14.0)
             .content_mode(ContentMode::Fit)
+            .a11y(|a| a.decorative())
             .frame(64.0, 64.0)
             .any(),
         None => rounded_rectangle(14.0)
@@ -275,7 +278,9 @@ fn header(app: &AppDetail, button: AnyPiece) -> impl Piece {
         // The metadata column takes the width between the icon and the button, so a long title
         // wraps here instead of pushing the action button off the right edge.
         column((
-            label(name).font(Font::Headline),
+            label(name)
+                .font(Font::Headline)
+                .a11y(|a| a.role(Role::Heading(1))),
             author_line,
             label(version_line).font(Font::Footnote).secondary(),
         ))
@@ -369,7 +374,8 @@ fn compatibility(app: &AppDetail, device_sdk: i64) -> Option<impl Piece> {
     };
     Some(
         row((
-            vector(icon).tint(color).frame(20.0, 20.0),
+            // The label beside it says the same in words.
+            vector(icon).tint(color).frame(20.0, 20.0).decorative(),
             label(text)
                 .font(Font::Footnote)
                 .color(color)
@@ -524,13 +530,23 @@ fn screenshots(app: &AppDetail) -> Option<impl Piece> {
         return None;
     }
     // A horizontal filmstrip of screenshot cards.
+    let count = urls.len().min(12);
     let shots: Vec<_> = urls
         .iter()
-        .take(12)
-        .map(|url| {
+        .take(count)
+        .enumerate()
+        .map(|(i, url)| {
             async_image(icons::image_signal(url))
                 .rounded(12.0)
                 .content_mode(ContentMode::Fit)
+                .a11y(move |a| {
+                    a.role(Role::Image).label(crate::res::str::screenshot_label(
+                        crate::res::str::ScreenshotLabel {
+                            count: count as i64,
+                            index: i as i64 + 1,
+                        },
+                    ))
+                })
                 .frame(190.0, 340.0)
         })
         .collect();
@@ -712,9 +728,14 @@ fn short_fingerprint(fp: &str) -> String {
 }
 
 fn section_block<M>(title: impl IntoText<M>, body: impl Piece) -> impl Piece {
-    column((label(title).font(Font::Headline), body))
-        .spacing(Space::S)
-        .align(HAlign::Leading)
+    column((
+        label(title)
+            .font(Font::Headline)
+            .a11y(|a| a.role(Role::Heading(2))),
+        body,
+    ))
+    .spacing(Space::S)
+    .align(HAlign::Leading)
 }
 
 #[cfg(test)]

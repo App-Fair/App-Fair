@@ -24,11 +24,14 @@ search_placeholder = Rechercher des applis
 all_catalogs = Tous les catalogues
 all_categories = Toutes les catégories
 catalog_option = { $name } ({ $count })
+catalog_picker_label = Catalogue
+category_picker_label = Catégorie
 
 # Menu déroulant de tri
 sort_default = Par défaut
 sort_last_updated = Dernière mise à jour
 sort_name = Nom
+sort_picker_label = Trier par
 
 # Ligne d'état de synchronisation
 sync_checking = Recherche de mises à jour…
@@ -71,6 +74,7 @@ incompatible_body = Cette appli nécessite Android { $need }. Votre appareil uti
 compatible_needs_ios = Nécessite iOS { $release } ou un matériel absent de cet appareil
 incompatible_body_ios = Cette appli nécessite iOS { $need } ou une version ultérieure, ou un matériel que cet appareil n'a pas, elle ne peut donc pas être installée ici.
 section_screenshots = Captures d'écran
+screenshot_label = Capture d'écran { $index } sur { $count }
 section_whats_new = Nouveautés
 section_permissions = Autorisations
 section_antifeatures = Anti-fonctionnalités
@@ -111,6 +115,7 @@ clear_cache_title = Vider le cache d'images
 clear_cache_blurb = Supprimer les icônes et captures d'écran en cache.
 clear_cache_done = Vidé.
 btn_remove = Supprimer
+repo_remove_label = Supprimer { $name }
 settings_hide = Masquer les applis avec…
 settings_storage = Stockage
 settings_hide_blurb = Exclure de la navigation et de la recherche les applis déclarant ces anti-fonctionnalités.
@@ -134,6 +139,7 @@ af_nosourcesince = Sans source depuis
 add_title = Ajouter un catalogue
 add_blurb = Saisissez l'adresse d'un App Index (appindex.json), d'une source AltStore ou d'un dépôt F-Droid (avec son ?fingerprint=), ou choisissez un dépôt connu.
 add_placeholder = https://exemple.org/appindex.json
+add_url_label = Adresse du catalogue
 add_error_insecure = Les URL de catalogue doivent utiliser https:// (ou une adresse .onion).
 btn_add_catalog = Ajouter le catalogue
 add_known = Dépôts connus

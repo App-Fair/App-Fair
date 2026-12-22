@@ -101,12 +101,15 @@ pub fn add_catalog_page() -> impl Piece {
 
     scroll(
         column((
-            label(crate::res::str::add_title()).font(Font::Title),
+            label(crate::res::str::add_title())
+                .font(Font::Title)
+                .a11y(|a| a.role(Role::Heading(1))),
             label(crate::res::str::add_blurb())
                 .font(Font::Footnote)
                 .secondary(),
             text_field(url)
                 .placeholder(crate::res::str::add_placeholder())
+                .a11y(|a| a.label(crate::res::str::add_url_label()))
                 .id(day::id!(catalog_url)),
             when(
                 move || !error.get().is_empty(),
@@ -120,7 +123,11 @@ pub fn add_catalog_page() -> impl Piece {
                 .prominent()
                 .action(move || add(&url.get_untracked(), error))
                 .id(day::id!(catalog_confirm)),
-            (!presets.is_empty()).then(|| label(crate::res::str::add_known()).font(Font::Headline)),
+            (!presets.is_empty()).then(|| {
+                label(crate::res::str::add_known())
+                    .font(Font::Headline)
+                    .a11y(|a| a.role(Role::Heading(2)))
+            }),
             column(presets).spacing(Space::S).align(HAlign::Leading),
         ))
         .spacing(14.0)

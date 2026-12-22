@@ -25,6 +25,16 @@ pub fn install_sheet() -> impl Piece {
 
     let title = label(move || install.get().map(|u| u.name).unwrap_or_default()).font(Font::Title);
 
+    // The install finishes while focus is wherever the user left it, so say how it ended.
+    watch(
+        move || install.get().map(|u| u.phase),
+        |phase, _| match phase {
+            Some(InstallPhase::Success) => announce(&crate::res::str::install_done().format()),
+            Some(InstallPhase::Failed(_)) => announce(&crate::res::str::install_failed().format()),
+            _ => {}
+        },
+    );
+
     let card = column((
         title,
         // One body per phase, rebuilt only when the phase changes (progress ticks keep the
@@ -38,6 +48,7 @@ pub fn install_sheet() -> impl Piece {
                         .font(Font::Subheadline)
                         .secondary(),
                     progress(move || install.get().map(|u| u.progress as f64).unwrap_or(0.0))
+                        .a11y(|a| a.label(crate::res::str::install_downloading()))
                         .id(day::id!(install_progress)),
                     label(move || {
                         install

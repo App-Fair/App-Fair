@@ -43,6 +43,8 @@ pub fn catalogs_page(path: Signal<Vec<Nav>>) -> impl Piece {
 
     let search = search_field(query)
         .placeholder(crate::res::str::search_placeholder())
+        // The placeholder goes once the field has text; the label keeps the field named.
+        .a11y(|a| a.label(crate::res::str::search_placeholder()))
         .id(day::id!(search));
 
     let category_region = keyed(
@@ -91,16 +93,19 @@ pub fn catalogs_page(path: Signal<Vec<Nav>>) -> impl Piece {
 /// A native dropdown choosing the catalog list's sort order: Default (the catalog's `rank`), Last
 /// Updated, or Name (locale-collated). Selecting one re-queries the list via [`state::search_apps`].
 fn sort_picker(sort: Signal<SortOrder>) -> impl Piece {
-    picker(
-        sort,
-        [
-            (SortOrder::Default, crate::res::str::sort_default()),
-            (SortOrder::LastUpdated, crate::res::str::sort_last_updated()),
-            (SortOrder::Name, crate::res::str::sort_name()),
-        ],
-    )
-    .menu()
-    .id(day::id!(sort_picker))
+    let options = [
+        (SortOrder::Default, crate::res::str::sort_default()),
+        (SortOrder::LastUpdated, crate::res::str::sort_last_updated()),
+        (SortOrder::Name, crate::res::str::sort_name()),
+    ];
+    let spoken = options.clone();
+    picker(sort, options)
+        .menu()
+        .a11y(move |a| {
+            a.label(crate::res::str::sort_picker_label())
+                .value(move || selected_title(&spoken, &sort.get(), LocalizedText::format))
+        })
+        .id(day::id!(sort_picker))
 }
 
 /// A native dropdown of "All Catalogs" + each enabled catalog. Selecting one filters the list.
@@ -123,9 +128,29 @@ fn catalog_switcher(repos: &[RepoRow]) -> impl Piece + use<> {
             }))
             .collect();
 
-    picker(state::repo_filter(), options)
+    let filter = state::repo_filter();
+    let spoken = options.clone();
+    picker(filter, options)
         .menu()
+        .a11y(move |a| {
+            a.label(crate::res::str::catalog_picker_label())
+                .value(move || selected_title(&spoken, &filter.get(), LocalizedText::format))
+        })
         .id(day::id!(catalog_switcher))
+}
+
+/// The title of the option `selected` names, which a labeled menu picker states as its value:
+/// a label set on the control replaces the selected title some platforms would otherwise speak.
+fn selected_title<K: PartialEq, T>(
+    options: &[(K, T)],
+    selected: &K,
+    title: impl Fn(&T) -> String,
+) -> String {
+    options
+        .iter()
+        .find(|(key, _)| key == selected)
+        .map(|(_, t)| title(t))
+        .unwrap_or_default()
 }
 
 /// A native dropdown of "All" + every category. Selecting one filters the list. Nothing until the
@@ -138,8 +163,13 @@ fn category_picker(cats: &[Category], category: Signal<Option<String>>) -> impl 
             std::iter::once((None, crate::res::str::all_categories().format()))
                 .chain(cats.iter().map(|c| (Some(c.key.clone()), c.name.clone())))
                 .collect();
+        let spoken = options.clone();
         picker(category, options)
             .menu()
+            .a11y(move |a| {
+                a.label(crate::res::str::category_picker_label())
+                    .value(move || selected_title(&spoken, &category.get(), String::clone))
+            })
             .id(day::id!(category_picker))
     })
 }
@@ -147,10 +177,12 @@ fn category_picker(cats: &[Category], category: Signal<Option<String>>) -> impl 
 /// A recycling list row. Every field is read INSIDE a reactive closure, so a recycled cell
 /// updates when it rebinds to a new app.
 pub(crate) fn app_row(slot: ItemSlot<AppSummary, String>) -> impl Piece {
+    // The name beside it already identifies the app, so the icon stays out of the spoken row.
     let icon = crate::icons::row_icon(move || slot.field(|a| a.icon_url()))
         .rounded(10.0)
         .content_mode(ContentMode::Fit)
         .placeholder_color(PLACEHOLDER)
+        .a11y(|a| a.decorative())
         .frame(48.0, 48.0);
 
     row((

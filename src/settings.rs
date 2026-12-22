@@ -176,20 +176,20 @@ fn repo_row(slot: ItemSlot<RepoRow, u64>) -> impl Piece {
         },
     );
 
+    // Read name and count reactively: the row is keyed by catalog id, so `each` keeps it when a
+    // sync fills in the catalog's name and app count.
+    let name = move || {
+        slot.field(|r| {
+            if r.name.is_empty() {
+                r.address.clone()
+            } else {
+                r.name.clone()
+            }
+        })
+    };
     row((
         column((
-            // Read name and count reactively: the row is keyed by catalog id, so `each` keeps
-            // it when a sync fills in the catalog's name and app count.
-            label(move || {
-                slot.field(|r| {
-                    if r.name.is_empty() {
-                        r.address.clone()
-                    } else {
-                        r.name.clone()
-                    }
-                })
-            })
-            .font(Font::Body),
+            label(name).font(Font::Body),
             label(move || {
                 res::str::repo_row_meta(res::str::RepoRowMeta {
                     address: slot.field(|r| r.address.clone()),
@@ -203,8 +203,13 @@ fn repo_row(slot: ItemSlot<RepoRow, u64>) -> impl Piece {
         .spacing(2.0)
         .align(HAlign::Leading)
         .grow(Dimension::Width),
-        toggle(enabled).id(day::id!(repo_enabled, id)),
+        // The switch has no title of its own: it is named after its catalog, and each Remove
+        // says which catalog it removes.
+        toggle(enabled)
+            .a11y(move |a| a.label(name))
+            .id(day::id!(repo_enabled, id)),
         button(res::str::btn_remove())
+            .a11y(move |a| a.label(move || res::str::repo_remove_label(name()).format()))
             .action(move || {
                 crate::cache::remove_index(&address);
                 state::write(move |db| catalog::delete_repo(db, id));
